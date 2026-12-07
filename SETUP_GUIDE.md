@@ -1,13 +1,13 @@
-# Jarvis Nexus — Central Orchestrator Setup & Architecture Guide
+# Jarvis-Automation-Fabric — Central Orchestrator Setup & Architecture Guide
 
-This guide explains how **Jarvis Nexus** orchestrates multiple independent AI microservice repositories through one shared **Core broker (`core/`)** and isolated **`workspaces/`**, without ever polluting the host Windows OS or causing nested-Git submodule loops.
+This guide explains how **Jarvis-Automation-Fabric** orchestrates multiple independent AI microservice repositories through one shared **Core broker (`core/`)** and isolated **`workspaces/`**, without ever polluting the host Windows OS or causing nested-Git submodule loops.
 
 ---
 
 ## 1. Directory & Multi-Repo Architecture
 
 ```text
-Jarvis-Nexus/                           <-- THIS REPOSITORY
+Jarvis-Automation-Fabric/               <-- THIS REPOSITORY
 ├── .gitignore                          <-- Strictly ignores modules/*/, core binaries, and workspaces/*
 ├── SETUP.bat / START.bat / STOP.bat / CHECK.bat
 ├── README.md / SETUP_GUIDE.md
@@ -27,10 +27,10 @@ Jarvis-Nexus/                           <-- THIS REPOSITORY
 │   ├── modules.json                    <-- Registry of independent module repos & setup entrypoints
 │   ├── Portable_Agentic-dev-kit/       <-- Independent Git repo (Frostyanand/Portable-Agentic-Dev-Kit)
 │   │   ├── models/                     <-- Owns its LLM blobs/manifests/imports/
-│   │   └── .git/                       <-- Managed inside module repo ONLY (ignored by Jarvis-Nexus!)
+│   │   └── .git/                       <-- Managed inside module repo ONLY (ignored by Jarvis-Automation-Fabric!)
 │   └── audio-engine/                   <-- Independent Git repo (Frostyanand/Resonance-Audio-Engine)
 │       ├── models/                     <-- Owns its VAD/ASR/TTS/Diarization/Music weights
-│       └── .git/                       <-- Managed inside module repo ONLY (ignored by Jarvis-Nexus!)
+│       └── .git/                       <-- Managed inside module repo ONLY (ignored by Jarvis-Automation-Fabric!)
 └── workspaces/                         <-- Isolated task artifacts, SQLite DBs & temp data per module
     ├── agentic-dev-kit/
     └── audio-engine/
@@ -39,8 +39,8 @@ Jarvis-Nexus/                           <-- THIS REPOSITORY
 ### Why Nested Module `.git` Folders Are Ignored
 Each folder under `modules/` (except `modules/modules.json` and `modules/.gitkeep`) is excluded in root `.gitignore` (`modules/*`).  
 This guarantees:
-1. Committing in `Jarvis-Nexus` **never creates `160000` submodule gitlinks** or duplicate change loops when you work inside an individual module repo.
-2. You can develop, commit, and push inside `modules/Portable_Agentic-dev-kit/` or `modules/audio-engine/` independently on any PC, while `Jarvis-Nexus` cleanly clones/wires them together via `modules/modules.json` + `SETUP.bat`.
+1. Committing in `Jarvis-Automation-Fabric` **never creates `160000` submodule gitlinks** or duplicate change loops when you work inside an individual module repo.
+2. You can develop, commit, and push inside `modules/Portable_Agentic-dev-kit/` or `modules/audio-engine/` independently on any PC, while `Jarvis-Automation-Fabric` cleanly clones/wires them together via `modules/modules.json` + `SETUP.bat`.
 
 ---
 
@@ -55,7 +55,7 @@ This guarantees:
 
 ## 3. Central Setup Flow (`SETUP.bat`)
 
-Run **`SETUP.bat`** from the root of `Jarvis-Nexus`:
+Run **`SETUP.bat`** from the root of `Jarvis-Automation-Fabric`:
 ```powershell
 .\SETUP.bat
 ```

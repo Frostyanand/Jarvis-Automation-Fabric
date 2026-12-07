@@ -5,4 +5,4 @@ $audStart = Join-Path $JarvisRoot "modules\audio-engine\START.bat"
 if (Test-Path $audStart) {
     & $audStart
 }
-Write-Host "[Jarvis Nexus] Core (:11440) and Audio Engine (:11460) started cleanly." -ForegroundColor Green
+Write-Host "[Jarvis-Automation-Fabric] Core (:11440) and Audio Engine (:11460) started cleanly." -ForegroundColor Green

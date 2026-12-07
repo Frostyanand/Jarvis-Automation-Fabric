@@ -3,7 +3,7 @@ $ErrorActionPreference = "Stop"
 $JarvisRoot = (Resolve-Path "$PSScriptRoot\..").Path
 
 Write-Host "================================================================" -ForegroundColor Cyan
-Write-Host "              JARVIS NEXUS - SYSTEM-WIDE HEALTH CHECK           " -ForegroundColor Green
+Write-Host "        JARVIS-AUTOMATION-FABRIC - SYSTEM-WIDE HEALTH CHECK     " -ForegroundColor Green
 Write-Host "================================================================" -ForegroundColor Cyan
 
 # 1. Core status
@@ -27,5 +27,5 @@ if (Test-Path $audCheck) {
 }
 
 Write-Host "`n================================================================" -ForegroundColor Cyan
-Write-Host "  ALL JARVIS NEXUS DIAGNOSTICS COMPLETE" -ForegroundColor Green
+Write-Host "  ALL JARVIS-AUTOMATION-FABRIC DIAGNOSTICS COMPLETE" -ForegroundColor Green
 Write-Host "================================================================" -ForegroundColor Cyan

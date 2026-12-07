@@ -23,7 +23,7 @@ $DocsDir = Join-Path $JarvisRoot "docs"
 $ManifestPath = Join-Path $ModulesDir "modules.json"
 
 Write-Host "================================================================" -ForegroundColor Cyan
-Write-Host "             JARVIS NEXUS - CENTRAL ORCHESTRATOR SETUP          " -ForegroundColor Green
+Write-Host "       JARVIS-AUTOMATION-FABRIC - CENTRAL ORCHESTRATOR SETUP    " -ForegroundColor Green
 Write-Host "================================================================" -ForegroundColor Cyan
 Write-Host "Root: $JarvisRoot`n" -ForegroundColor Gray
 
@@ -117,7 +117,7 @@ if (Test-Path $audioSetup) {
 try {
     $scan = Invoke-RestMethod -Uri "http://127.0.0.1:11440/v1/models/scan" -Method Post -ContentType "application/json" -Body "{}" -TimeoutSec 10
     Write-Host "`n================================================================" -ForegroundColor Cyan
-    Write-Host "  JARVIS NEXUS SETUP COMPLETE!" -ForegroundColor Green
+    Write-Host "  JARVIS-AUTOMATION-FABRIC SETUP COMPLETE!" -ForegroundColor Green
     Write-Host "  Core indexed $($scan.count) model artifact(s) across domains: $($scan.domains -join ', ')" -ForegroundColor Cyan
     if ($scan.module_model_dirs) {
         $scan.module_model_dirs.PSObject.Properties | ForEach-Object {
@@ -126,5 +126,5 @@ try {
     }
     Write-Host "================================================================" -ForegroundColor Cyan
 } catch {
-    Write-Host "`n[DONE] Jarvis Nexus setup completed." -ForegroundColor Green
+    Write-Host "`n[DONE] Jarvis-Automation-Fabric setup completed." -ForegroundColor Green
 }

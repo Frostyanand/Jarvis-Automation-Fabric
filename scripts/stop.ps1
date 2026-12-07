@@ -10,5 +10,5 @@ if (Test-Path $audStop) { & $audStop }
 $coreStop = Join-Path $JarvisRoot "core\STOP_CORE.bat"
 if (Test-Path $coreStop) { & $coreStop }
 
-Write-Host "[Jarvis Nexus] All modules and Core stopped cleanly." -ForegroundColor Green
+Write-Host "[Jarvis-Automation-Fabric] All modules and Core stopped cleanly." -ForegroundColor Green
 exit 0

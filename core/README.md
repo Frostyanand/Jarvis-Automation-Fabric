@@ -1,6 +1,6 @@
 # Jarvis Core Runtime Provisioner (`core/`)
 
-Central, zero-host-install runtime, hardware discovery, and VRAM/RAM resource broker for **Jarvis-Automation** and standalone Jarvis modules.
+Central, zero-host-install runtime, hardware discovery, and VRAM/RAM resource broker for **Jarvis-Automation-Fabric** and standalone Jarvis modules.
 
 ## Responsibilities (Infrastructure Only)
 1. **Hardware Discovery (`probe` / `GET /v1/system/hardware`)**: Audits CPU, total/free RAM, NVIDIA GPU/driver/total+free VRAM, and computes adaptive context, concurrency, and `audio_tier` recommendations (`cpu_only`, `laptop_6gb`, `mid_12gb`, `workstation_24gb`).

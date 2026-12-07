@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "orchestrator": "Jarvis-Nexus",
+  "orchestrator": "Jarvis-Automation-Fabric",
   "modules": [
     {
       "id": "agentic-dev-kit",
