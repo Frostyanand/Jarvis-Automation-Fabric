@@ -1,0 +1,26 @@
+# Orchestrated module directories are independent Git repositories cloned/managed by SETUP.bat
+# Never track module .git directories or working trees inside Jarvis-Nexus to prevent nested git loops.
+modules/*
+!modules/.gitkeep
+!modules/modules.json
+
+# Central Core generated binaries, runtimes, caches, logs & state (rebuilt by core/SETUP.bat)
+core/bin/
+core/cache/
+core/logs/
+core/runtime/
+core/state/
+core/toolchain/
+core/tools/
+
+# Runtime workspaces across all modules (created locally by SETUP.bat)
+workspaces/*
+!workspaces/.gitkeep
+
+# Temporary files & local scratch
+*.tmp
+*.tmp.*
+*.log
+*.pid
+.DS_Store
+Thumbs.db

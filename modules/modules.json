@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.0",
+  "orchestrator": "Jarvis-Nexus",
+  "modules": [
+    {
+      "id": "agentic-dev-kit",
+      "folder": "Portable_Agentic-dev-kit",
+      "workspace_folder": "agentic-dev-kit",
+      "repo_https": "https://github.com/Frostyanand/Portable-Agentic-Dev-Kit.git",
+      "repo_ssh": "git@github-Frostyanand:Frostyanand/Portable-Agentic-Dev-Kit.git",
+      "domain": "agentic-coding",
+      "setup_script": "scripts/setup.ps1",
+      "check_script": "scripts/check.ps1",
+      "stop_script": "scripts/stop.ps1",
+      "mcp_bat": "MCP_SERVER.bat",
+      "role": "Offline coding agent, OpenCode harness, QA suite, and Ollama LLM runner"
+    },
+    {
+      "id": "audio-engine",
+      "folder": "audio-engine",
+      "workspace_folder": "audio-engine",
+      "repo_https": "https://github.com/Frostyanand/Resonance-Audio-Engine.git",
+      "repo_ssh": "git@github-Frostyanand:Frostyanand/Resonance-Audio-Engine.git",
+      "domain": "audio-engine",
+      "setup_script": "scripts/setup.ps1",
+      "check_script": "scripts/check.ps1",
+      "stop_script": "scripts/stop.ps1",
+      "mcp_bat": "MCP_SERVER.bat",
+      "role": "Hardware-adaptive local speech, expressive TTS, outbound telephony, diarization, and music/SFX microservice"
+    }
+  ]
+}
