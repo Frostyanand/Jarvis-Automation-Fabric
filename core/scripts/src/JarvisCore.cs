@@ -615,6 +615,7 @@ namespace JarvisCore
         public int NumCtx;
         public string KvCacheType;
         public bool FlashAttention;
+        public bool FitOff;
         public int NumParallel;
         public int VramEstMb;
         public int RamEstMb;
@@ -1007,6 +1008,7 @@ namespace JarvisCore
 
             int numCtx = reqCtx > 0 ? reqCtx : HardwareProbe.ComputeAdaptiveContext(totalRamGb, freeRamGb, totalVramGb, modelSizeGb, requestedModel);
             int numParallel = reqParallel > 0 ? reqParallel : (totalVramGb >= 16.0 ? 2 : 1);
+            bool fitOff = (totalVramGb >= 5.5 && freeVramMb >= 5400 && modelSizeGb > 0 && modelSizeGb <= 6.0 && numCtx <= 16384);
 
             var evictedIds = new List<string>();
 
@@ -1014,7 +1016,7 @@ namespace JarvisCore
             {
                 PruneDeadOrExpiredLocked();
 
-                // 1. Reuse existing warm worker if exact same engine + models_dir + context + kv
+                // 1. Reuse existing warm worker if exact same engine + models_dir + context + kv + fit mode
                 if (engine == "ollama" && !exclusive)
                 {
                     foreach (var existing in _leases)
@@ -1022,6 +1024,7 @@ namespace JarvisCore
                         if (existing.Engine == "ollama" &&
                             string.Equals(existing.ModelsDir, modelsDir, StringComparison.OrdinalIgnoreCase) &&
                             existing.NumCtx == numCtx &&
+                            existing.FitOff == fitOff &&
                             string.Equals(existing.KvCacheType, kvType, StringComparison.OrdinalIgnoreCase) &&
                             existing.WorkerPid > 0 && IsProcessAlive(existing.WorkerPid) && IsTcpListening(existing.Port))
                         {
@@ -1042,6 +1045,7 @@ namespace JarvisCore
                                 NumCtx = numCtx,
                                 KvCacheType = kvType,
                                 FlashAttention = flashAttn,
+                                FitOff = fitOff,
                                 NumParallel = existing.NumParallel,
                                 VramEstMb = vramEstMb,
                                 RamEstMb = reqRamEstMb,
@@ -1219,8 +1223,11 @@ namespace JarvisCore
                         { "OLLAMA_KEEP_ALIVE", "10m" },
                         { "OLLAMA_NUM_PARALLEL", numParallel.ToString() },
                         { "OLLAMA_MAX_LOADED_MODELS", "1" },
+                        { "OLLAMA_GPU_OVERHEAD", "0" },
                         { "NO_PROXY", "127.0.0.1,localhost" }
                     };
+                    if (fitOff) env["LLAMA_ARG_FIT"] = "off";
+                    else env["LLAMA_ARG_FIT_TARGET"] = "0";
 
                     var proc = StartLoggedProcess(ollamaExe, "serve", Path.GetDirectoryName(ollamaExe), env, workerLog);
                     workerPid = proc.Id;
@@ -1316,6 +1323,7 @@ namespace JarvisCore
                     NumCtx = numCtx,
                     KvCacheType = kvType,
                     FlashAttention = flashAttn,
+                    FitOff = fitOff,
                     NumParallel = numParallel,
                     VramEstMb = vramEstMb,
                     RamEstMb = reqRamEstMb,
