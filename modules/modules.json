@@ -1,7 +1,36 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "orchestrator": "Jarvis-Automation-Fabric",
   "modules": [
+    {
+      "id": "cloud-router",
+      "folder": "cloud-router",
+      "workspace_folder": "cloud-router",
+      "repo_https": "https://github.com/Frostyanand/Jarvis-Cloud-Router.git",
+      "repo_ssh": "git@github-Frostyanand:Frostyanand/Jarvis-Cloud-Router.git",
+      "domain": "llm-routing",
+      "setup_script": "scripts/setup.ps1",
+      "check_script": "scripts/check.ps1",
+      "stop_script": "scripts/stop.ps1",
+      "mcp_bat": "MCP_SERVER.bat",
+      "role": "Dual-engine Cloud LLM Router (Built-in multi-dialect waterfall/bandit router + FreeLLMAPI gateway) with unified MCP & dashboard",
+      "service": {
+        "startup": "essential",
+        "host": "127.0.0.1",
+        "port": 11437,
+        "port_file": "logs/cloud_router.port",
+        "health_path": "/health",
+        "health_ok_field": "ok",
+        "start_script": "START.bat",
+        "stop_script": "STOP.bat",
+        "startup_timeout_sec": 25,
+        "idle_ttl_sec": 0,
+        "min_ram_mb": 128,
+        "min_vram_mb": 0,
+        "requires_gpu": false,
+        "protected_if_active_lease": false
+      }
+    },
     {
       "id": "agentic-dev-kit",
       "folder": "Portable_Agentic-dev-kit",
@@ -13,7 +42,21 @@
       "check_script": "scripts/check.ps1",
       "stop_script": "scripts/stop.ps1",
       "mcp_bat": "MCP_SERVER.bat",
-      "role": "Offline coding agent, OpenCode harness, QA suite, and Ollama LLM runner"
+      "role": "Stateless coding agent, OpenCode harness, QA suite, and Ollama/Cloud task worker",
+      "service": {
+        "startup": "task_worker",
+        "host": "127.0.0.1",
+        "port": 0,
+        "health_path": "",
+        "start_script": "",
+        "stop_script": "STOP.bat",
+        "startup_timeout_sec": 30,
+        "idle_ttl_sec": 300,
+        "min_ram_mb": 512,
+        "min_vram_mb": 0,
+        "requires_gpu": false,
+        "protected_if_active_lease": true
+      }
     },
     {
       "id": "audio-engine",
@@ -26,7 +69,22 @@
       "check_script": "scripts/check.ps1",
       "stop_script": "scripts/stop.ps1",
       "mcp_bat": "MCP_SERVER.bat",
-      "role": "Hardware-adaptive local speech, expressive TTS, outbound telephony, diarization, and music/SFX microservice"
+      "role": "Hardware-adaptive local speech, expressive TTS, outbound telephony, diarization, and music/SFX microservice",
+      "service": {
+        "startup": "on_demand",
+        "host": "127.0.0.1",
+        "port": 11460,
+        "health_path": "/api/v1/health",
+        "health_ok_field": "ok",
+        "start_script": "START.bat",
+        "stop_script": "STOP.bat",
+        "startup_timeout_sec": 45,
+        "idle_ttl_sec": 300,
+        "min_ram_mb": 768,
+        "min_vram_mb": 0,
+        "requires_gpu": false,
+        "protected_if_active_lease": true
+      }
     }
   ]
 }

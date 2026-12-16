@@ -19,6 +19,13 @@ if (Test-Path $kitCheck) {
     Write-Host "  [OK] Portable_Agentic-dev-kit diagnostic check completed (exit=$LASTEXITCODE)." -ForegroundColor Green
 }
 
+# 2b. Cloud Router Module audit
+$crCheck = Join-Path $JarvisRoot "modules\cloud-router\CHECK.bat"
+if (Test-Path $crCheck) {
+    Write-Host "`n--- Checking module: cloud-router ---" -ForegroundColor Cyan
+    & $crCheck
+}
+
 # 3. Audio Engine audit
 $audCheck = Join-Path $JarvisRoot "modules\audio-engine\CHECK.bat"
 if (Test-Path $audCheck) {

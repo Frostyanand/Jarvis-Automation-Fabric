@@ -4,6 +4,9 @@ $JarvisRoot = (Resolve-Path "$PSScriptRoot\..").Path
 $kitStop = Join-Path $JarvisRoot "modules\Portable_Agentic-dev-kit\scripts\stop.ps1"
 if (Test-Path $kitStop) { & $kitStop -Port 11435 -ProxyPort 11436 }
 
+$routerStop = Join-Path $JarvisRoot "modules\cloud-router\STOP.bat"
+if (Test-Path $routerStop) { & $routerStop }
+
 $audStop = Join-Path $JarvisRoot "modules\audio-engine\STOP.bat"
 if (Test-Path $audStop) { & $audStop }
 

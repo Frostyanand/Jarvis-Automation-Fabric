@@ -135,26 +135,51 @@ namespace JarvisCore
             return null;
         }
 
-        public static Dictionary<string, object> Probe(string coreRoot)
+        public static Dictionary<string, object> Probe(string coreRoot, string jarvisRoot = null)
         {
             var mem = new MEMORYSTATUSEX();
             ulong totalBytes = 0;
             ulong freeBytes = 0;
+            ulong totalPfBytes = 0;
+            ulong freePfBytes = 0;
             if (GlobalMemoryStatusEx(mem))
             {
                 totalBytes = mem.ullTotalPhys;
                 freeBytes = mem.ullAvailPhys;
+                totalPfBytes = mem.ullTotalPageFile;
+                freePfBytes = mem.ullAvailPageFile;
             }
             double totalRamMb = Math.Round(totalBytes / (1024.0 * 1024.0), 0);
             double freeRamMb = Math.Round(freeBytes / (1024.0 * 1024.0), 0);
             double totalRamGb = Math.Round(totalBytes / (1024.0 * 1024.0 * 1024.0), 2);
             double freeRamGb = Math.Round(freeBytes / (1024.0 * 1024.0 * 1024.0), 2);
+            long totalPfMb = (long)Math.Round(totalPfBytes / (1024.0 * 1024.0), 0);
+            long freePfMb = (long)Math.Round(freePfBytes / (1024.0 * 1024.0), 0);
+            long usableRamBudgetMb = totalRamMb <= 18000 ? Math.Max(0L, Math.Min((long)freeRamMb, 6656L)) : Math.Max(0L, (long)freeRamMb - 2048L);
+
+            double diskFreeGb = 0.0;
+            double diskTotalGb = 0.0;
+            try
+            {
+                string drivePath = Path.GetPathRoot(string.IsNullOrWhiteSpace(jarvisRoot) ? coreRoot : jarvisRoot);
+                if (!string.IsNullOrWhiteSpace(drivePath))
+                {
+                    var di = new DriveInfo(drivePath);
+                    if (di.IsReady)
+                    {
+                        diskFreeGb = Math.Round(di.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0), 2);
+                        diskTotalGb = Math.Round(di.TotalSize / (1024.0 * 1024.0 * 1024.0), 2);
+                    }
+                }
+            }
+            catch { }
 
             bool gpuFound = false;
             string gpuName = "None detected";
             string driverVersion = "N/A";
             int totalVramMb = 0;
             int freeVramMb = 0;
+            var computeProcs = new List<Dictionary<string, object>>();
             string smiPath = FindNvidiaSmi();
 
             if (!string.IsNullOrEmpty(smiPath))
@@ -187,6 +212,44 @@ namespace JarvisCore
                                     driverVersion = parts[1].Trim();
                                     int.TryParse(parts[2].Trim(), out totalVramMb);
                                     int.TryParse(parts[3].Trim(), out freeVramMb);
+                                }
+                            }
+                        }
+                    }
+                    var ppsi = new ProcessStartInfo
+                    {
+                        FileName = smiPath,
+                        Arguments = "--query-compute-apps=pid,process_name,used_memory --format=csv,noheader,nounits",
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        CreateNoWindow = true
+                    };
+                    using (var pproc = Process.Start(ppsi))
+                    {
+                        string pout = pproc.StandardOutput.ReadToEnd();
+                        pproc.WaitForExit(3000);
+                        if (!string.IsNullOrWhiteSpace(pout))
+                        {
+                            foreach (var line in pout.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                            {
+                                string ln = line.Trim();
+                                if (string.IsNullOrEmpty(ln) || ln.IndexOf("No running", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                                var pp = ln.Split(',');
+                                if (pp.Length >= 3)
+                                {
+                                    int cpid;
+                                    double cvram;
+                                    if (int.TryParse(pp[0].Trim(), out cpid) &&
+                                        double.TryParse(pp[2].Trim(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out cvram))
+                                    {
+                                        computeProcs.Add(new Dictionary<string, object>
+                                        {
+                                            { "pid", cpid },
+                                            { "process_name", pp[1].Trim() },
+                                            { "used_vram_mb", (int)Math.Round(cvram) }
+                                        });
+                                    }
                                 }
                             }
                         }
@@ -227,6 +290,33 @@ namespace JarvisCore
             string ollamaExe = Path.Combine(coreRoot, "runtime", "ollama", "ollama.exe");
             string llamaServerExe = Path.Combine(coreRoot, "runtime", "ollama", "lib", "ollama", "llama-server.exe");
             string uvExe = Path.Combine(coreRoot, "toolchain", "uv.exe");
+            string bunExe = Path.Combine(coreRoot, "toolchain", "bun", "bun.exe");
+
+            string policyTier = "T0";
+            string policySummary = "CPU-only or <=4 GB VRAM / <=8 GB RAM: tiny CPU models; no concurrent heavy inference.";
+            if (gpuFound && totalVramMb >= 4000 && totalRamMb > 8192)
+            {
+                if (totalVramMb >= 24000 && totalRamMb >= 60000)
+                {
+                    policyTier = "T4";
+                    policySummary = ">=24 GB VRAM / >=64 GB RAM: high-end TTS/music and concurrent workloads.";
+                }
+                else if (totalVramMb >= 16000 && totalRamMb >= 32000)
+                {
+                    policyTier = "T3";
+                    policySummary = "16-24 GB VRAM / 32-64 GB RAM: larger speech/music models.";
+                }
+                else if (totalVramMb >= 8000 && totalRamMb >= 24000)
+                {
+                    policyTier = "T2";
+                    policySummary = "8-12 GB VRAM / 24-32 GB RAM: more resident speech models; limited concurrency.";
+                }
+                else
+                {
+                    policyTier = "T1";
+                    policySummary = "4-6 GB VRAM / 16 GB RAM target laptop: quantized/offloaded models; one heavy GPU job at a time.";
+                }
+            }
 
             return new Dictionary<string, object>
             {
@@ -239,6 +329,11 @@ namespace JarvisCore
                 { "free_ram_mb", (long)freeRamMb },
                 { "total_ram_gb", totalRamGb },
                 { "free_ram_gb", freeRamGb },
+                { "total_pagefile_mb", totalPfMb },
+                { "free_pagefile_mb", freePfMb },
+                { "usable_ram_budget_mb", usableRamBudgetMb },
+                { "disk_free_gb", diskFreeGb },
+                { "disk_total_gb", diskTotalGb },
                 { "nvidia_gpu_found", gpuFound },
                 { "nvidia_gpu_name", gpuName },
                 { "nvidia_driver_version", driverVersion },
@@ -246,7 +341,10 @@ namespace JarvisCore
                 { "free_vram_mb", freeVramMb },
                 { "total_vram_gb", totalVramGb },
                 { "free_vram_gb", freeVramGb },
+                { "compute_processes", computeProcs },
                 { "tier", tier },
+                { "policy_tier", policyTier },
+                { "policy_tier_summary", policySummary },
                 { "gpu_acceleration_status", gpuStatus },
                 {
                     "recommendations",
@@ -266,6 +364,7 @@ namespace JarvisCore
                         { "ollama", File.Exists(ollamaExe) },
                         { "llama_server", File.Exists(llamaServerExe) },
                         { "uv", File.Exists(uvExe) },
+                        { "bun", File.Exists(bunExe) },
                         { "sqlite3", File.Exists(Path.Combine(coreRoot, "tools", "sqlite3.exe")) },
                         { "ripgrep", File.Exists(Path.Combine(coreRoot, "tools", "rg.exe")) }
                     }
@@ -343,7 +442,9 @@ namespace JarvisCore
                     string rel = mf.Substring(mRoot.Length).TrimStart('\\', '/');
                     var parts = rel.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
                     string tag = parts.Length >= 4
-                        ? parts[2] + ":" + parts[3]
+                        ? (string.Equals(parts[1], "library", StringComparison.OrdinalIgnoreCase)
+                            ? (parts[2] + ":" + parts[3])
+                            : (parts[1] + "/" + parts[2] + ":" + parts[3]))
                         : (parts.Length >= 2 ? string.Join(":", parts) : Path.GetFileName(mf));
 
                     if (!seenTags.Add(tag)) continue;
@@ -592,10 +693,12 @@ namespace JarvisCore
     {
         public int StatusCode { get; private set; }
         public string Code { get; private set; }
-        public LeaseConflictException(int statusCode, string code, string message) : base(message)
+        public Dictionary<string, object> ExtraData { get; private set; }
+        public LeaseConflictException(int statusCode, string code, string message, Dictionary<string, object> extraData = null) : base(message)
         {
             StatusCode = statusCode;
             Code = code;
+            ExtraData = extraData;
         }
     }
 
@@ -616,12 +719,20 @@ namespace JarvisCore
         public string KvCacheType;
         public bool FlashAttention;
         public bool FitOff;
+        public string ExecutionMode;
+        public string RuntimeTierReason;
         public int NumParallel;
         public int VramEstMb;
         public int RamEstMb;
+        public int ActualVramMb;
+        public int ActualRamMb;
+        public int PeakVramMb;
+        public int PeakRamMb;
         public int Priority;
         public bool Exclusive;
         public bool ProtectedP0;
+        public bool Restorable;
+        public string UnloadUrl;
         public DateTime CreatedUtc;
         public DateTime LastHeartbeatUtc;
         public int TtlSec;
@@ -645,16 +756,207 @@ namespace JarvisCore
                 { "num_ctx", NumCtx },
                 { "kv_cache_type", KvCacheType },
                 { "flash_attention", FlashAttention },
+                { "fit_off", FitOff },
+                { "execution_mode", ExecutionMode ?? "gpu" },
+                { "runtime_tier_reason", RuntimeTierReason ?? "" },
                 { "num_parallel", NumParallel },
                 { "vram_est_mb", VramEstMb },
                 { "ram_est_mb", RamEstMb },
+                { "actual_vram_mb", ActualVramMb },
+                { "actual_ram_mb", ActualRamMb },
+                { "peak_vram_mb", PeakVramMb },
+                { "peak_ram_mb", PeakRamMb },
                 { "priority", Priority },
                 { "exclusive", Exclusive },
                 { "protected_p0", ProtectedP0 },
+                { "restorable", Restorable },
+                { "unload_url", UnloadUrl ?? "" },
                 { "created_utc", CreatedUtc.ToString("o") },
                 { "last_heartbeat_utc", LastHeartbeatUtc.ToString("o") },
                 { "ttl_sec", TtlSec },
                 { "status", Status }
+            };
+        }
+    }
+
+    internal sealed class SnapshotItem
+    {
+        public string Module;
+        public string Engine;
+        public string Model;
+        public string Domain;
+        public string ModelsDir;
+        public int NumCtx;
+        public string KvCacheType;
+        public bool FlashAttention;
+        public int NumParallel;
+        public int VramEstMb;
+        public int RamEstMb;
+        public int Priority;
+        public int TtlSec;
+
+        public Dictionary<string, object> ToDict()
+        {
+            return new Dictionary<string, object>
+            {
+                { "module", Module },
+                { "engine", Engine },
+                { "model", Model },
+                { "domain", Domain },
+                { "models_dir", ModelsDir ?? "" },
+                { "num_ctx", NumCtx },
+                { "kv_cache_type", KvCacheType ?? "q8_0" },
+                { "flash_attention", FlashAttention },
+                { "num_parallel", NumParallel },
+                { "vram_est_mb", VramEstMb },
+                { "ram_est_mb", RamEstMb },
+                { "priority", Priority },
+                { "ttl_sec", TtlSec }
+            };
+        }
+    }
+
+    internal sealed class RuntimeSnapshotRecord
+    {
+        public string SnapshotId;
+        public string TriggerLeaseId;
+        public string TriggerModule;
+        public string Status;
+        public DateTime CreatedUtc;
+        public List<SnapshotItem> Items = new List<SnapshotItem>();
+
+        public Dictionary<string, object> ToDict()
+        {
+            var list = new List<Dictionary<string, object>>();
+            foreach (var it in Items) list.Add(it.ToDict());
+            return new Dictionary<string, object>
+            {
+                { "snapshot_id", SnapshotId },
+                { "trigger_lease_id", TriggerLeaseId },
+                { "trigger_module", TriggerModule },
+                { "status", Status },
+                { "created_utc", CreatedUtc.ToString("o") },
+                { "items", list }
+            };
+        }
+    }
+
+    internal sealed class ServiceRuntimeRecord
+    {
+        public string ModuleId = "";
+        public string Folder = "";
+        public string WorkspaceFolder = "";
+        public string WorkspaceDir = "";
+        public string Domain = "";
+        public string Role = "";
+        public string McpBat = "";
+        public string Startup = "on_demand"; // essential | on_demand | task_worker
+        public string Host = "127.0.0.1";
+        public int DefaultPort = 0;
+        public string PortFile = "";
+        public string HealthPath = "";
+        public string HealthOkField = "ok";
+        public string StartScript = "";
+        public string StopScript = "";
+        public int StartupTimeoutSec = 30;
+        public int IdleTtlSec = 300;
+        public int MinRamMb = 0;
+        public int MinVramMb = 0;
+        public bool RequiresGpu = false;
+        public bool ProtectedIfActiveLease = true;
+
+        public string Status = "stopped"; // stopped | starting | running | stopping | evicted
+        public int ResolvedPort = 0;
+        public string EndpointUrl = "";
+        public DateTime StartedUtc = DateTime.MinValue;
+        public DateTime LastUsedUtc = DateTime.MinValue;
+        public DateTime LastEvictedUtc = DateTime.MinValue;
+        public string EvictionReason = "";
+        public int WakeCount = 0;
+        public int EvictionCount = 0;
+        public int ActiveRequests = 0;
+        public readonly object StartLock = new object();
+
+        public int ResolveLivePort(string jarvisRoot)
+        {
+            if (!string.IsNullOrWhiteSpace(PortFile) && !string.IsNullOrWhiteSpace(Folder))
+            {
+                try
+                {
+                    string modRoot = Path.Combine(jarvisRoot, "modules", Folder);
+                    string pf = Path.IsPathRooted(PortFile) ? PortFile : Path.Combine(modRoot, PortFile.Replace('/', Path.DirectorySeparatorChar));
+                    if (File.Exists(pf))
+                    {
+                        string raw = (File.ReadAllText(pf, Encoding.UTF8) ?? "").Trim();
+                        int p;
+                        if (int.TryParse(raw, out p) && p > 0) return p;
+                    }
+                }
+                catch { }
+            }
+            return DefaultPort;
+        }
+
+        public Dictionary<string, object> ToDict(int activeLeaseCount, bool healthy)
+        {
+            double? idleRemainingSec = null;
+            if (Startup == "on_demand" && IdleTtlSec > 0 && Status == "running" && ActiveRequests == 0 && activeLeaseCount == 0 && LastUsedUtc > DateTime.MinValue)
+            {
+                double elapsed = (DateTime.UtcNow - LastUsedUtc).TotalSeconds;
+                idleRemainingSec = Math.Max(0.0, Math.Round(IdleTtlSec - elapsed, 1));
+            }
+            return new Dictionary<string, object>
+            {
+                { "module", ModuleId },
+                { "folder", Folder },
+                { "workspace_folder", WorkspaceFolder },
+                { "workspace_dir", WorkspaceDir },
+                { "domain", Domain },
+                { "role", Role },
+                { "mcp_bat", McpBat },
+                { "startup", Startup },
+                { "host", Host },
+                { "port", ResolvedPort > 0 ? ResolvedPort : DefaultPort },
+                { "endpoint_url", EndpointUrl ?? "" },
+                { "status", Status },
+                { "healthy", healthy },
+                { "active_requests", ActiveRequests },
+                { "active_lease_count", activeLeaseCount },
+                { "idle_ttl_sec", IdleTtlSec },
+                { "idle_remaining_sec", idleRemainingSec },
+                { "min_ram_mb", MinRamMb },
+                { "min_vram_mb", MinVramMb },
+                { "requires_gpu", RequiresGpu },
+                { "protected_if_active_lease", ProtectedIfActiveLease },
+                { "wake_count", WakeCount },
+                { "eviction_count", EvictionCount },
+                { "eviction_reason", EvictionReason ?? "" },
+                { "started_utc", StartedUtc > DateTime.MinValue ? StartedUtc.ToString("o") : "" },
+                { "last_used_utc", LastUsedUtc > DateTime.MinValue ? LastUsedUtc.ToString("o") : "" },
+                { "last_evicted_utc", LastEvictedUtc > DateTime.MinValue ? LastEvictedUtc.ToString("o") : "" }
+            };
+        }
+    }
+
+    internal sealed class LifecycleEventRecord
+    {
+        public string EventId = "";
+        public string TimestampUtc = "";
+        public string Kind = "";
+        public string ModuleId = "";
+        public string Detail = "";
+        public Dictionary<string, object> Data = new Dictionary<string, object>();
+
+        public Dictionary<string, object> ToDict()
+        {
+            return new Dictionary<string, object>
+            {
+                { "event_id", EventId },
+                { "timestamp_utc", TimestampUtc },
+                { "kind", Kind },
+                { "module", ModuleId },
+                { "detail", Detail },
+                { "data", Data ?? new Dictionary<string, object>() }
             };
         }
     }
@@ -671,16 +973,37 @@ namespace JarvisCore
         private readonly string _logPath;
         private readonly object _lock = new object();
         private readonly object _logLock = new object();
+        private readonly object _eventLock = new object();
         private readonly List<LeaseRecord> _leases = new List<LeaseRecord>();
+        private readonly List<RuntimeSnapshotRecord> _snapshots = new List<RuntimeSnapshotRecord>();
+        private readonly Dictionary<string, ServiceRuntimeRecord> _services = new Dictionary<string, ServiceRuntimeRecord>(StringComparer.OrdinalIgnoreCase);
+        private readonly List<string> _moduleOrder = new List<string>();
+        private readonly List<LifecycleEventRecord> _events = new List<LifecycleEventRecord>();
         private readonly DateTime _startedUtc = DateTime.UtcNow;
         private Dictionary<string, object> _lastHardware;
         private Dictionary<string, object> _lastModelsIndex;
         private int _leaseSeq = 0;
+        private int _snapSeq = 0;
+        private int _eventSeq = 0;
+        private int _reaperBusy = 0;
+        private Timer _reaperTimer;
+
+        private static bool IsValidJarvisRoot(string dir)
+        {
+            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return false;
+            return Directory.Exists(Path.Combine(dir, "modules")) ||
+                   Directory.Exists(Path.Combine(dir, "models")) ||
+                   Directory.Exists(Path.Combine(dir, "core"));
+        }
 
         public CoreDaemon(string jarvisRoot, string coreRoot, int port)
         {
-            _jarvisRoot = jarvisRoot;
             _coreRoot = coreRoot;
+            if (!IsValidJarvisRoot(jarvisRoot))
+            {
+                jarvisRoot = Directory.GetParent(coreRoot).FullName;
+            }
+            _jarvisRoot = jarvisRoot;
             bool isMultiModule = Directory.Exists(Path.Combine(_jarvisRoot, "modules")) ||
                                  Directory.Exists(Path.Combine(_jarvisRoot, "Portable_Agentic-dev-kit"));
             string kitDefaultWs = Path.Combine(_jarvisRoot, "workspace");
@@ -726,12 +1049,214 @@ namespace JarvisCore
             });
         }
 
+        private void PersistSnapshotsLocked()
+        {
+            var list = new List<Dictionary<string, object>>();
+            foreach (var s in _snapshots) list.Add(s.ToDict());
+            WriteStateJson("runtime_snapshots.json", new Dictionary<string, object>
+            {
+                { "updated_utc", DateTime.UtcNow.ToString("o") },
+                { "count", list.Count },
+                { "snapshots", list }
+            });
+        }
+
+        private void RestorePersistedStateAtBoot()
+        {
+            lock (_lock)
+            {
+                try
+                {
+                    string lp = Path.Combine(_stateDir, "leases.json");
+                    if (File.Exists(lp))
+                    {
+                        var parsed = JsonUtil.TryParseAny(File.ReadAllText(lp, Encoding.UTF8)) as Dictionary<string, object>;
+                        var arr = parsed != null && parsed.ContainsKey("leases") ? parsed["leases"] as System.Collections.IEnumerable : null;
+                        if (arr != null)
+                        {
+                            foreach (var item in arr)
+                            {
+                                var ld = item as Dictionary<string, object>;
+                                if (ld == null) continue;
+                                int pid = JsonUtil.GetInt(ld, "worker_pid", 0);
+                                if (pid > 0 && !IsProcessAlive(pid)) continue;
+                                var rec = new LeaseRecord
+                                {
+                                    LeaseId = JsonUtil.GetStr(ld, "lease_id"),
+                                    Module = JsonUtil.GetStr(ld, "module"),
+                                    Engine = JsonUtil.GetStr(ld, "engine"),
+                                    Model = JsonUtil.GetStr(ld, "model"),
+                                    BaseModel = JsonUtil.GetStr(ld, "base_model"),
+                                    Domain = JsonUtil.GetStr(ld, "domain"),
+                                    ModelsDir = JsonUtil.GetStr(ld, "models_dir"),
+                                    ModelPath = JsonUtil.GetStr(ld, "model_path"),
+                                    Port = JsonUtil.GetInt(ld, "port", 0),
+                                    EndpointUrl = JsonUtil.GetStr(ld, "endpoint_url"),
+                                    WorkerPid = pid,
+                                    NumCtx = JsonUtil.GetInt(ld, "num_ctx", 0),
+                                    KvCacheType = JsonUtil.GetStr(ld, "kv_cache_type"),
+                                    FlashAttention = JsonUtil.GetBool(ld, "flash_attention", true),
+                                    FitOff = JsonUtil.GetBool(ld, "fit_off", false),
+                                    ExecutionMode = JsonUtil.GetStr(ld, "execution_mode", "gpu"),
+                                    RuntimeTierReason = JsonUtil.GetStr(ld, "runtime_tier_reason", ""),
+                                    NumParallel = JsonUtil.GetInt(ld, "num_parallel", 1),
+                                    VramEstMb = JsonUtil.GetInt(ld, "vram_est_mb", 0),
+                                    RamEstMb = JsonUtil.GetInt(ld, "ram_est_mb", 0),
+                                    ActualVramMb = JsonUtil.GetInt(ld, "actual_vram_mb", 0),
+                                    ActualRamMb = JsonUtil.GetInt(ld, "actual_ram_mb", 0),
+                                    PeakVramMb = JsonUtil.GetInt(ld, "peak_vram_mb", 0),
+                                    PeakRamMb = JsonUtil.GetInt(ld, "peak_ram_mb", 0),
+                                    Priority = JsonUtil.GetInt(ld, "priority", 50),
+                                    Exclusive = JsonUtil.GetBool(ld, "exclusive", false),
+                                    ProtectedP0 = JsonUtil.GetBool(ld, "protected_p0", false),
+                                    Restorable = JsonUtil.GetBool(ld, "restorable", false),
+                                    UnloadUrl = JsonUtil.GetStr(ld, "unload_url"),
+                                    CreatedUtc = DateTime.UtcNow,
+                                    LastHeartbeatUtc = DateTime.UtcNow,
+                                    TtlSec = JsonUtil.GetInt(ld, "ttl_sec", 600),
+                                    Status = "recovered"
+                                };
+                                int seqNum;
+                                if (rec.LeaseId.StartsWith("lease-") && int.TryParse(rec.LeaseId.Substring(6), out seqNum))
+                                {
+                                    if (seqNum > _leaseSeq) _leaseSeq = seqNum;
+                                }
+                                if (pid > 0) _leases.Add(rec);
+                            }
+                            PersistLeasesLocked();
+                        }
+                    }
+                }
+                catch { }
+                try
+                {
+                    string sp = Path.Combine(_stateDir, "runtime_snapshots.json");
+                    if (File.Exists(sp))
+                    {
+                        var parsed = JsonUtil.TryParseAny(File.ReadAllText(sp, Encoding.UTF8)) as Dictionary<string, object>;
+                        var arr = parsed != null && parsed.ContainsKey("snapshots") ? parsed["snapshots"] as System.Collections.IEnumerable : null;
+                        if (arr != null)
+                        {
+                            foreach (var item in arr)
+                            {
+                                var sd = item as Dictionary<string, object>;
+                                if (sd == null) continue;
+                                var srec = new RuntimeSnapshotRecord
+                                {
+                                    SnapshotId = JsonUtil.GetStr(sd, "snapshot_id"),
+                                    TriggerLeaseId = JsonUtil.GetStr(sd, "trigger_lease_id"),
+                                    TriggerModule = JsonUtil.GetStr(sd, "trigger_module"),
+                                    Status = JsonUtil.GetStr(sd, "status", "saved"),
+                                    CreatedUtc = DateTime.UtcNow
+                                };
+                                var sItems = sd.ContainsKey("items") ? sd["items"] as System.Collections.IEnumerable : null;
+                                if (sItems != null)
+                                {
+                                    foreach (var rawIt in sItems)
+                                    {
+                                        var idict = rawIt as Dictionary<string, object>;
+                                        if (idict == null) continue;
+                                        srec.Items.Add(new SnapshotItem
+                                        {
+                                            Module = JsonUtil.GetStr(idict, "module"),
+                                            Engine = JsonUtil.GetStr(idict, "engine"),
+                                            Model = JsonUtil.GetStr(idict, "model"),
+                                            Domain = JsonUtil.GetStr(idict, "domain"),
+                                            ModelsDir = JsonUtil.GetStr(idict, "models_dir"),
+                                            NumCtx = JsonUtil.GetInt(idict, "num_ctx", 0),
+                                            KvCacheType = JsonUtil.GetStr(idict, "kv_cache_type", "q8_0"),
+                                            FlashAttention = JsonUtil.GetBool(idict, "flash_attention", true),
+                                            NumParallel = JsonUtil.GetInt(idict, "num_parallel", 1),
+                                            VramEstMb = JsonUtil.GetInt(idict, "vram_est_mb", 0),
+                                            RamEstMb = JsonUtil.GetInt(idict, "ram_est_mb", 0),
+                                            Priority = JsonUtil.GetInt(idict, "priority", 50),
+                                            TtlSec = JsonUtil.GetInt(idict, "ttl_sec", 600)
+                                        });
+                                    }
+                                }
+                                int snapSeqNum;
+                                if (srec.SnapshotId.StartsWith("snap-") && int.TryParse(srec.SnapshotId.Substring(5), out snapSeqNum))
+                                {
+                                    if (snapSeqNum > _snapSeq) _snapSeq = snapSeqNum;
+                                }
+                                if (!string.IsNullOrEmpty(srec.SnapshotId)) _snapshots.Add(srec);
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+
+        private void ComputeCommittedBudgetsLocked(out int committedVramMb, out int unallocatedVramMb, out int committedRamMb, out int unallocatedRamMb)
+        {
+            committedVramMb = 0;
+            unallocatedVramMb = 0;
+            committedRamMb = 0;
+            unallocatedRamMb = 0;
+            foreach (var l in _leases)
+            {
+                int vUsed = Math.Max(l.VramEstMb, l.ActualVramMb);
+                committedVramMb += vUsed;
+                unallocatedVramMb += Math.Max(0, l.VramEstMb - l.ActualVramMb);
+                int rUsed = Math.Max(l.RamEstMb, l.ActualRamMb);
+                committedRamMb += rUsed;
+                unallocatedRamMb += Math.Max(0, l.RamEstMb - l.ActualRamMb);
+            }
+        }
+
         public Dictionary<string, object> RefreshHardware()
         {
-            var hw = HardwareProbe.Probe(_coreRoot);
-            lock (_lock) { _lastHardware = hw; }
+            var hw = HardwareProbe.Probe(_coreRoot, _jarvisRoot);
+            lock (_lock)
+            {
+                PruneDeadOrExpiredLocked();
+                int commVram, unallocVram, commRam, unallocRam;
+                ComputeCommittedBudgetsLocked(out commVram, out unallocVram, out commRam, out unallocRam);
+                int freeVram = JsonUtil.GetInt(hw, "free_vram_mb", 0);
+                int freeRam = JsonUtil.GetInt(hw, "free_ram_mb", 0);
+                hw["committed_vram_mb"] = commVram;
+                hw["committed_ram_mb"] = commRam;
+                hw["effective_free_vram_mb"] = Math.Max(0, freeVram - unallocVram);
+                hw["effective_free_ram_mb"] = Math.Max(0, freeRam - unallocRam);
+                hw["active_leases_count"] = _leases.Count;
+                _lastHardware = hw;
+            }
             WriteStateJson("hardware.json", hw);
             return hw;
+        }
+
+        public Dictionary<string, object> GetToolchain()
+        {
+            string uvExe = Path.Combine(_coreRoot, "toolchain", "uv.exe");
+            string bunExe = Path.Combine(_coreRoot, "toolchain", "bun", "bun.exe");
+            string ffmpegExe = Path.Combine(_coreRoot, "tools", "ffmpeg.exe");
+            if (!File.Exists(ffmpegExe))
+            {
+                string venvFfmpeg = Path.Combine(_jarvisRoot, "modules", "audio-engine", ".venv", "Lib", "site-packages", "imageio_ffmpeg", "binaries", "ffmpeg-win-x86_64-v7.1.exe");
+                if (File.Exists(venvFfmpeg)) ffmpegExe = venvFfmpeg;
+                else ffmpegExe = "";
+            }
+            return new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "jarvis_root", _jarvisRoot },
+                { "core_root", _coreRoot },
+                { "uv_exe", uvExe },
+                { "uv_ok", File.Exists(uvExe) },
+                { "bun_exe", bunExe },
+                { "bun_ok", File.Exists(bunExe) },
+                { "python_install_dir", Path.Combine(_coreRoot, "toolchain", "python") },
+                { "uv_cache_dir", Path.Combine(_coreRoot, "cache", "uv") },
+                { "hf_home", Path.Combine(_coreRoot, "cache", "hf") },
+                { "torch_home", Path.Combine(_coreRoot, "cache", "torch") },
+                { "ollama_exe", Path.Combine(_coreRoot, "runtime", "ollama", "ollama.exe") },
+                { "llama_server_exe", Path.Combine(_coreRoot, "runtime", "ollama", "lib", "ollama", "llama-server.exe") },
+                { "sqlite3_exe", Path.Combine(_coreRoot, "tools", "sqlite3.exe") },
+                { "ripgrep_exe", Path.Combine(_coreRoot, "tools", "rg.exe") },
+                { "ffmpeg_exe", ffmpegExe },
+                { "ffmpeg_ok", !string.IsNullOrEmpty(ffmpegExe) }
+            };
         }
 
         public Dictionary<string, object> RescanModels()
@@ -784,7 +1309,7 @@ namespace JarvisCore
 
         private void StopWorkerPid(int pid, string reason)
         {
-            if (pid <= 0) return;
+            if (pid <= 0 || pid == Process.GetCurrentProcess().Id) return;
             try
             {
                 using (var p = Process.GetProcessById(pid))
@@ -825,10 +1350,12 @@ namespace JarvisCore
             foreach (var l in toRemove)
             {
                 _leases.Remove(l);
+                CooperativeUnload(l, "expired_or_dead");
                 if (l.WorkerPid > 0 && !AnyOtherLeaseUsesPidLocked(l.WorkerPid, l.LeaseId))
                 {
                     StopWorkerPid(l.WorkerPid, "expired_or_dead");
                 }
+                RecordEvent("lease_expire", l.Module, "Lease expired or dead: " + l.LeaseId + " (" + l.Model + ")", new Dictionary<string, object> { { "lease_id", l.LeaseId }, { "model", l.Model ?? "" } });
             }
             if (toRemove.Count > 0) PersistLeasesLocked();
         }
@@ -918,6 +1445,52 @@ namespace JarvisCore
             catch { return null; }
         }
 
+        private static string TryHttpPost(string url, string jsonBody, int timeoutMs)
+        {
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = "POST";
+                req.Timeout = timeoutMs;
+                req.Proxy = null;
+                byte[] b = Encoding.UTF8.GetBytes(jsonBody ?? "{}");
+                req.ContentType = "application/json; charset=utf-8";
+                req.ContentLength = b.Length;
+                using (var s = req.GetRequestStream()) s.Write(b, 0, b.Length);
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                {
+                    return sr.ReadToEnd();
+                }
+            }
+            catch { return null; }
+        }
+
+        private void CooperativeUnload(LeaseRecord rec, string reason)
+        {
+            if (rec == null) return;
+            if (!string.IsNullOrWhiteSpace(rec.UnloadUrl))
+            {
+                Log("Requesting cooperative unload on " + rec.UnloadUrl + " for lease=" + rec.LeaseId + " (" + reason + ")");
+                TryHttpPost(rec.UnloadUrl, JsonUtil.Serialize(new Dictionary<string, object>
+                {
+                    { "lease_id", rec.LeaseId },
+                    { "model", rec.Model ?? "" },
+                    { "reason", reason }
+                }), 3000);
+            }
+            else if (string.Equals(rec.Engine, "ollama", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(rec.EndpointUrl) && (!string.IsNullOrWhiteSpace(rec.BaseModel) || !string.IsNullOrWhiteSpace(rec.Model)))
+            {
+                string unloadModel = !string.IsNullOrWhiteSpace(rec.BaseModel) ? rec.BaseModel : rec.Model;
+                Log("Requesting Ollama keep_alive=0 unload on " + rec.EndpointUrl + " model=" + unloadModel + " (" + reason + ")");
+                TryHttpPost(rec.EndpointUrl.TrimEnd('/') + "/api/generate", JsonUtil.Serialize(new Dictionary<string, object>
+                {
+                    { "model", unloadModel },
+                    { "keep_alive", 0 }
+                }), 2500);
+            }
+        }
+
         private Process StartLoggedProcess(string exe, string args, string workDir, Dictionary<string, string> envVars, string logFilePath)
         {
             var psi = new ProcessStartInfo
@@ -975,19 +1548,37 @@ namespace JarvisCore
             bool protectedP0 = JsonUtil.GetBool(body, "protected_p0", priority >= 90);
             int reqVramEstMb = JsonUtil.GetInt(body, "vram_est_mb", 0);
             int reqRamEstMb = JsonUtil.GetInt(body, "ram_est_mb", 0);
+            bool hasExplicitMinRam = body.ContainsKey("min_ram_mb") && JsonUtil.GetInt(body, "min_ram_mb", 0) > 0;
             int minRamMb = JsonUtil.GetInt(body, "min_ram_mb", reqRamEstMb);
-            int ttlSec = Math.Max(30, JsonUtil.GetInt(body, "ttl_sec", 600));
+            int reqWorkerPid = JsonUtil.GetInt(body, "worker_pid", 0);
+            int reqPort = JsonUtil.GetInt(body, "port", 0);
+            string reqEndpointUrl = JsonUtil.GetStr(body, "endpoint_url", "");
+            string reqUnloadUrl = JsonUtil.GetStr(body, "unload_url", "");
+            bool restorable = body.ContainsKey("restorable") ? JsonUtil.GetBool(body, "restorable", true) : (engine == "ollama" || engine == "llama-server" || engine == "managed-worker");
+            int ttlSec = Math.Max(5, JsonUtil.GetInt(body, "ttl_sec", 600));
+
+            string runtimePreference = JsonUtil.GetStr(body, "runtime_preference", "auto").Trim().ToLowerInvariant();
+            bool requireGpu = JsonUtil.GetBool(body, "require_gpu", false) || runtimePreference == "gpu";
+            bool allowGpuCpuOffload = !body.ContainsKey("allow_gpu_cpu_offload") || JsonUtil.GetBool(body, "allow_gpu_cpu_offload", true);
+            bool isLlmEngine = (engine == "ollama" || engine == "llama-server");
+            bool allowCpuFallback = body.ContainsKey("allow_cpu_fallback")
+                ? JsonUtil.GetBool(body, "allow_cpu_fallback", true)
+                : (isLlmEngine && !exclusive && !requireGpu);
+            int waitTimeoutSec = Math.Max(0, Math.Min(120, JsonUtil.GetInt(body, "wait_timeout_sec", runtimePreference == "wait" ? 30 : 0)));
 
             var hw = RefreshHardware();
             double totalRamGb = JsonUtil.GetDouble(hw, "total_ram_gb", 16.0);
+            double totalRamMb = JsonUtil.GetDouble(hw, "total_ram_mb", 16384.0);
             double freeRamGb = JsonUtil.GetDouble(hw, "free_ram_gb", 8.0);
             int freeRamMb = JsonUtil.GetInt(hw, "free_ram_mb", 8192);
+            long freePfMb = (long)JsonUtil.GetDouble(hw, "free_pagefile_mb", 8192.0);
             double totalVramGb = JsonUtil.GetDouble(hw, "total_vram_gb", 0.0);
+            int totalVramMb = JsonUtil.GetInt(hw, "total_vram_mb", 0);
             int freeVramMb = JsonUtil.GetInt(hw, "free_vram_mb", 0);
             bool gpuFound = JsonUtil.GetBool(hw, "nvidia_gpu_found", false);
 
             var resolved = ResolveModelEntry(requestedModel, domain, explicitModelsDir);
-            if (engine != "gpu-slot" && resolved == null)
+            if (engine != "gpu-slot" && engine != "managed-worker" && resolved == null)
             {
                 // Rescan once in case new models were dropped into models/
                 RescanModels();
@@ -1004,11 +1595,49 @@ namespace JarvisCore
             string modelPath = resolved != null ? JsonUtil.GetStr(resolved, "path", "") : "";
             string resolvedDomain = resolved != null ? JsonUtil.GetStr(resolved, "domain", domain) : domain;
             double modelSizeGb = resolved != null ? JsonUtil.GetDouble(resolved, "size_gb", 6.0) : 6.0;
-            int vramEstMb = reqVramEstMb > 0 ? reqVramEstMb : (resolved != null ? JsonUtil.GetInt(resolved, "vram_est_mb", 5000) : 5000);
+            int baseVramEstMb = body.ContainsKey("vram_est_mb")
+                ? Math.Max(0, reqVramEstMb)
+                : (resolved != null ? JsonUtil.GetInt(resolved, "vram_est_mb", 5000) : ((engine == "gpu-slot" || engine == "managed-worker") ? 0 : 5000));
 
             int numCtx = reqCtx > 0 ? reqCtx : HardwareProbe.ComputeAdaptiveContext(totalRamGb, freeRamGb, totalVramGb, modelSizeGb, requestedModel);
             int numParallel = reqParallel > 0 ? reqParallel : (totalVramGb >= 16.0 ? 2 : 1);
-            bool fitOff = (totalVramGb >= 5.5 && freeVramMb >= 5400 && modelSizeGb > 0 && modelSizeGb <= 6.0 && numCtx <= 16384);
+
+            int waitedSec = 0;
+            if (isLlmEngine && waitTimeoutSec > 0 && runtimePreference != "cpu_ram" && gpuFound && totalVramMb > 0)
+            {
+                var waitDeadline = DateTime.UtcNow.AddSeconds(waitTimeoutSec);
+                while (DateTime.UtcNow < waitDeadline)
+                {
+                    bool gpuBlockedNow = false;
+                    lock (_lock)
+                    {
+                        PruneDeadOrExpiredLocked();
+                        int cv, uv, cr, ur;
+                        ComputeCommittedBudgetsLocked(out cv, out uv, out cr, out ur);
+                        int effVramNow = Math.Max(0, freeVramMb - uv);
+                        foreach (var l in _leases)
+                        {
+                            if ((l.ProtectedP0 || l.Priority > priority) &&
+                                (l.VramEstMb > 0 || l.ActualVramMb > 0 || string.Equals(l.Engine, "gpu-slot", StringComparison.OrdinalIgnoreCase)))
+                            {
+                                gpuBlockedNow = true;
+                                break;
+                            }
+                        }
+                        int minNeededVram = requireGpu ? (baseVramEstMb + 256) : 1400;
+                        if (!gpuBlockedNow && effVramNow >= minNeededVram)
+                        {
+                            break;
+                        }
+                    }
+                    Thread.Sleep(1000);
+                    waitedSec++;
+                    hw = RefreshHardware();
+                    freeRamMb = JsonUtil.GetInt(hw, "free_ram_mb", freeRamMb);
+                    freeVramMb = JsonUtil.GetInt(hw, "free_vram_mb", freeVramMb);
+                    freePfMb = (long)JsonUtil.GetDouble(hw, "free_pagefile_mb", freePfMb);
+                }
+            }
 
             var evictedIds = new List<string>();
 
@@ -1016,158 +1645,539 @@ namespace JarvisCore
             {
                 PruneDeadOrExpiredLocked();
 
-                // 1. Reuse existing warm worker if exact same engine + models_dir + context + kv + fit mode
-                if (engine == "ollama" && !exclusive)
+                int commVram, unallocVram, commRam, unallocRam;
+                ComputeCommittedBudgetsLocked(out commVram, out unallocVram, out commRam, out unallocRam);
+                int effectiveFreeVramMb = Math.Max(0, freeVramMb - unallocVram);
+                int effectiveFreeRamMb = Math.Max(0, freeRamMb - unallocRam);
+
+                string executionMode = "gpu";
+                string runtimeTierReason = "";
+                int vramEstMb = baseVramEstMb;
+                int ramEstMb = reqRamEstMb;
+                bool fitOff = false;
+                string createdSnapshotId = "";
+
+                if (!isLlmEngine)
                 {
-                    foreach (var existing in _leases)
+                    // Legacy strict admission & eviction for gpu-slot / managed-worker
+                    bool needVramEvict = gpuFound && vramEstMb > 0 && vramEstMb > Math.Max(0, effectiveFreeVramMb - 256);
+                    bool needRamEvict = minRamMb > 0 && minRamMb > Math.Max(0, effectiveFreeRamMb - 512);
+                    bool needEvict = exclusive || needVramEvict || needRamEvict;
+
+                    if (needEvict && _leases.Count > 0)
                     {
-                        if (existing.Engine == "ollama" &&
-                            string.Equals(existing.ModelsDir, modelsDir, StringComparison.OrdinalIgnoreCase) &&
-                            existing.NumCtx == numCtx &&
-                            existing.FitOff == fitOff &&
-                            string.Equals(existing.KvCacheType, kvType, StringComparison.OrdinalIgnoreCase) &&
-                            existing.WorkerPid > 0 && IsProcessAlive(existing.WorkerPid) && IsTcpListening(existing.Port))
+                        foreach (var l in _leases)
                         {
-                            string reuseId = "lease-" + (++_leaseSeq).ToString("D4");
-                            var reuseRec = new LeaseRecord
+                            if (l.ProtectedP0 && priority < l.Priority)
                             {
-                                LeaseId = reuseId,
-                                Module = module,
-                                Engine = engine,
-                                Model = string.IsNullOrWhiteSpace(requestedModel) ? baseModel : requestedModel,
-                                BaseModel = baseModel,
-                                Domain = resolvedDomain,
-                                ModelsDir = modelsDir,
-                                ModelPath = modelPath,
-                                Port = existing.Port,
-                                EndpointUrl = existing.EndpointUrl,
-                                WorkerPid = existing.WorkerPid,
-                                NumCtx = numCtx,
-                                KvCacheType = kvType,
-                                FlashAttention = flashAttn,
-                                FitOff = fitOff,
-                                NumParallel = existing.NumParallel,
-                                VramEstMb = vramEstMb,
-                                RamEstMb = reqRamEstMb,
-                                Priority = priority,
-                                Exclusive = exclusive,
-                                ProtectedP0 = protectedP0,
-                                CreatedUtc = DateTime.UtcNow,
-                                LastHeartbeatUtc = DateTime.UtcNow,
-                                TtlSec = ttlSec,
-                                Status = "active_reused"
+                                throw new LeaseConflictException(
+                                    409,
+                                    "busy_with_p0",
+                                    string.Format("Active P0 session '{0}' (lease={1}, priority={2}) cannot be preempted by '{3}' (priority={4}).", l.Module, l.LeaseId, l.Priority, module, priority)
+                                );
+                            }
+                        }
+
+                        var victims = new List<LeaseRecord>();
+                        foreach (var l in _leases)
+                        {
+                            if (!l.ProtectedP0 && (exclusive || l.Priority <= priority))
+                            {
+                                victims.Add(l);
+                            }
+                        }
+                        if (victims.Count > 0 && exclusive)
+                        {
+                            var snap = new RuntimeSnapshotRecord
+                            {
+                                SnapshotId = "snap-" + (++_snapSeq).ToString("D4"),
+                                TriggerLeaseId = "",
+                                TriggerModule = module,
+                                Status = "saved",
+                                CreatedUtc = DateTime.UtcNow
                             };
-                            _leases.Add(reuseRec);
+                            foreach (var v in victims)
+                            {
+                                if (!v.Restorable) continue;
+                                snap.Items.Add(new SnapshotItem
+                                {
+                                    Module = v.Module,
+                                    Engine = v.Engine,
+                                    Model = v.Model,
+                                    Domain = v.Domain,
+                                    ModelsDir = v.ModelsDir,
+                                    NumCtx = v.NumCtx,
+                                    KvCacheType = v.KvCacheType,
+                                    FlashAttention = v.FlashAttention,
+                                    NumParallel = v.NumParallel,
+                                    VramEstMb = v.VramEstMb,
+                                    RamEstMb = v.RamEstMb,
+                                    Priority = v.Priority,
+                                    TtlSec = v.TtlSec
+                                });
+                            }
+                            if (snap.Items.Count > 0)
+                            {
+                                _snapshots.Add(snap);
+                                createdSnapshotId = snap.SnapshotId;
+                            }
+                        }
+                        foreach (var v in victims)
+                        {
+                            _leases.Remove(v);
+                            evictedIds.Add(v.LeaseId);
+                            CooperativeUnload(v, "evicted_for_" + module);
+                            if (v.WorkerPid > 0 && !AnyOtherLeaseUsesPidLocked(v.WorkerPid, v.LeaseId))
+                            {
+                                StopWorkerPid(v.WorkerPid, "evicted_for_" + module);
+                            }
+                        }
+                        if (victims.Count > 0)
+                        {
                             PersistLeasesLocked();
-                            Log("Reused warm Ollama worker on port " + existing.Port + " for module=" + module + " model=" + reuseRec.Model);
-                            return new Dictionary<string, object>
-                            {
-                                { "ok", true },
-                                { "reused", true },
-                                { "lease_id", reuseId },
-                                { "module", module },
-                                { "engine", engine },
-                                { "endpoint_url", reuseRec.EndpointUrl },
-                                { "port", reuseRec.Port },
-                                { "model", reuseRec.Model },
-                                { "base_model", baseModel },
-                                { "domain", resolvedDomain },
-                                { "models_dir", modelsDir },
-                                { "num_ctx", numCtx },
-                                { "kv_cache_type", kvType },
-                                { "flash_attention", flashAttn },
-                                { "num_parallel", reuseRec.NumParallel },
-                                { "evicted_leases", evictedIds },
-                                { "hardware", hw }
-                            };
+                            Thread.Sleep(700);
+                            hw = RefreshHardware();
+                            freeRamMb = JsonUtil.GetInt(hw, "free_ram_mb", freeRamMb);
+                            freeVramMb = JsonUtil.GetInt(hw, "free_vram_mb", freeVramMb);
+                            ComputeCommittedBudgetsLocked(out commVram, out unallocVram, out commRam, out unallocRam);
+                            effectiveFreeVramMb = Math.Max(0, freeVramMb - unallocVram);
+                            effectiveFreeRamMb = Math.Max(0, freeRamMb - unallocRam);
                         }
                     }
+
+                    if (gpuFound && totalVramMb > 0 && vramEstMb > 0 && vramEstMb > effectiveFreeVramMb)
+                    {
+                        throw new LeaseConflictException(
+                            409,
+                            "insufficient_vram",
+                            string.Format("Insufficient free/uncommitted GPU VRAM for '{0}': requires {1} MB, effective available {2} MB.", module, vramEstMb, effectiveFreeVramMb)
+                        );
+                    }
+                    if (minRamMb > 0 && freeRamMb > 0 && minRamMb > effectiveFreeRamMb)
+                    {
+                        throw new LeaseConflictException(
+                            409,
+                            "insufficient_ram",
+                            string.Format("Insufficient free system RAM for '{0}': requires {1} MB, effective available {2} MB.", module, minRamMb, effectiveFreeRamMb)
+                        );
+                    }
+                    executionMode = vramEstMb > 0 ? "gpu" : "cpu_ram";
+                    runtimeTierReason = vramEstMb > 0 ? "GPU slot leased" : "CPU/RAM slot leased";
                 }
-
-                // 2. Check P0 protection & evict conflicting or lower-priority leases when exclusive or VRAM/RAM is tight
-                bool needVramEvict = gpuFound && freeVramMb > 0 && vramEstMb > Math.Max(512, freeVramMb - 512);
-                bool needRamEvict = minRamMb > 0 && freeRamMb > 0 && minRamMb > Math.Max(512, freeRamMb - 512);
-                bool needEvict = exclusive || needVramEvict || needRamEvict;
-
-                if (needEvict && _leases.Count > 0)
+                else
                 {
+                    // Intelligent 4-tier LLM runtime allocation: gpu -> gpu_cpu_offload -> cpu_ram (or error if require_gpu)
+                    bool p0OccupyingGpu = false;
+                    LeaseRecord p0GpuLease = null;
+                    bool higherPriorityGpu = false;
                     foreach (var l in _leases)
                     {
+                        bool usesGpu = l.VramEstMb > 0 || l.ActualVramMb > 0 || string.Equals(l.Engine, "gpu-slot", StringComparison.OrdinalIgnoreCase);
+                        if (!usesGpu) continue;
                         if (l.ProtectedP0 && priority < l.Priority)
+                        {
+                            p0OccupyingGpu = true;
+                            p0GpuLease = l;
+                        }
+                        else if (l.Priority > priority)
+                        {
+                            higherPriorityGpu = true;
+                        }
+                    }
+
+                    // Fast-path: reuse an already-running warm Ollama worker before considering eviction or downgrading tier
+                    if (engine == "ollama" && !exclusive)
+                    {
+                        foreach (var existing in _leases)
+                        {
+                            string exMode = existing.ExecutionMode ?? "gpu";
+                            bool modeCompatible =
+                                (runtimePreference == "auto" && (!p0OccupyingGpu || exMode == "cpu_ram")) ||
+                                string.Equals(exMode, runtimePreference, StringComparison.OrdinalIgnoreCase);
+                            if (existing.Engine == "ollama" &&
+                                modeCompatible &&
+                                string.Equals(existing.ModelsDir, modelsDir, StringComparison.OrdinalIgnoreCase) &&
+                                existing.NumCtx == numCtx &&
+                                string.Equals(existing.KvCacheType, kvType, StringComparison.OrdinalIgnoreCase) &&
+                                existing.WorkerPid > 0 && IsProcessAlive(existing.WorkerPid) && IsTcpListening(existing.Port))
+                            {
+                                string reuseId = "lease-" + (++_leaseSeq).ToString("D4");
+                                string reuseReason = "Reused warm Ollama worker (" + exMode + ")";
+                                var reuseRec = new LeaseRecord
+                                {
+                                    LeaseId = reuseId,
+                                    Module = module,
+                                    Engine = engine,
+                                    Model = string.IsNullOrWhiteSpace(requestedModel) ? baseModel : requestedModel,
+                                    BaseModel = baseModel,
+                                    Domain = resolvedDomain,
+                                    ModelsDir = modelsDir,
+                                    ModelPath = modelPath,
+                                    Port = existing.Port,
+                                    EndpointUrl = existing.EndpointUrl,
+                                    WorkerPid = existing.WorkerPid,
+                                    NumCtx = numCtx,
+                                    KvCacheType = kvType,
+                                    FlashAttention = flashAttn,
+                                    FitOff = existing.FitOff,
+                                    ExecutionMode = exMode,
+                                    RuntimeTierReason = reuseReason,
+                                    NumParallel = existing.NumParallel,
+                                    VramEstMb = 0,
+                                    RamEstMb = 0,
+                                    Priority = priority,
+                                    Exclusive = exclusive,
+                                    ProtectedP0 = protectedP0,
+                                    Restorable = restorable,
+                                    UnloadUrl = reqUnloadUrl,
+                                    CreatedUtc = DateTime.UtcNow,
+                                    LastHeartbeatUtc = DateTime.UtcNow,
+                                    TtlSec = ttlSec,
+                                    Status = "active_reused"
+                                };
+                                _leases.Add(reuseRec);
+                                PersistLeasesLocked();
+                                Log("Reused warm Ollama worker on port " + existing.Port + " for module=" + module + " model=" + reuseRec.Model + " mode=" + exMode);
+                                return new Dictionary<string, object>
+                                {
+                                    { "ok", true },
+                                    { "reused", true },
+                                    { "lease_id", reuseId },
+                                    { "module", module },
+                                    { "engine", engine },
+                                    { "execution_mode", exMode },
+                                    { "runtime_tier_reason", reuseReason },
+                                    { "waited_sec", waitedSec },
+                                    { "vram_est_mb", 0 },
+                                    { "ram_est_mb", 0 },
+                                    { "endpoint_url", reuseRec.EndpointUrl },
+                                    { "port", reuseRec.Port },
+                                    { "worker_pid", reuseRec.WorkerPid },
+                                    { "model", reuseRec.Model },
+                                    { "base_model", baseModel },
+                                    { "domain", resolvedDomain },
+                                    { "models_dir", modelsDir },
+                                    { "num_ctx", numCtx },
+                                    { "kv_cache_type", kvType },
+                                    { "flash_attention", flashAttn },
+                                    { "num_parallel", reuseRec.NumParallel },
+                                    { "evicted_leases", evictedIds },
+                                    { "snapshot_id", "" },
+                                    { "hardware", RefreshHardware() }
+                                };
+                            }
+                        }
+                    }
+
+                    // Evict lower-priority non-P0 leases only if we want GPU and VRAM is tight (or exclusive=true)
+                    bool wantsGpu = runtimePreference != "cpu_ram" && gpuFound && totalVramMb > 0 && !p0OccupyingGpu;
+                    bool needVramEvict = wantsGpu && baseVramEstMb > Math.Max(0, effectiveFreeVramMb - 256);
+                    bool needRamEvict = minRamMb > 0 && minRamMb > Math.Max(0, effectiveFreeRamMb - 512);
+                    if ((exclusive || needVramEvict || needRamEvict) && _leases.Count > 0)
+                    {
+                        if (exclusive && p0OccupyingGpu && p0GpuLease != null)
                         {
                             throw new LeaseConflictException(
                                 409,
                                 "busy_with_p0",
-                                string.Format("Active P0 session '{0}' (lease={1}, priority={2}) cannot be preempted by '{3}' (priority={4}).", l.Module, l.LeaseId, l.Priority, module, priority)
+                                string.Format("Active P0 session '{0}' (lease={1}, priority={2}) cannot be preempted by '{3}' (priority={4}).", p0GpuLease.Module, p0GpuLease.LeaseId, p0GpuLease.Priority, module, priority),
+                                new Dictionary<string, object> { { "suggested_fallback", "cpu_ram" }, { "waited_sec", waitedSec } }
                             );
                         }
-                    }
 
-                    var victims = new List<LeaseRecord>();
-                    foreach (var l in _leases)
-                    {
-                        if (!l.ProtectedP0 && (exclusive || l.Priority <= priority))
+                        var victims = new List<LeaseRecord>();
+                        foreach (var l in _leases)
                         {
-                            victims.Add(l);
+                            if (!l.ProtectedP0 && (exclusive || l.Priority <= priority))
+                            {
+                                victims.Add(l);
+                            }
+                        }
+                        if (victims.Count > 0 && exclusive)
+                        {
+                            var snap = new RuntimeSnapshotRecord
+                            {
+                                SnapshotId = "snap-" + (++_snapSeq).ToString("D4"),
+                                TriggerLeaseId = "",
+                                TriggerModule = module,
+                                Status = "saved",
+                                CreatedUtc = DateTime.UtcNow
+                            };
+                            foreach (var v in victims)
+                            {
+                                if (!v.Restorable) continue;
+                                snap.Items.Add(new SnapshotItem
+                                {
+                                    Module = v.Module,
+                                    Engine = v.Engine,
+                                    Model = v.Model,
+                                    Domain = v.Domain,
+                                    ModelsDir = v.ModelsDir,
+                                    NumCtx = v.NumCtx,
+                                    KvCacheType = v.KvCacheType,
+                                    FlashAttention = v.FlashAttention,
+                                    NumParallel = v.NumParallel,
+                                    VramEstMb = v.VramEstMb,
+                                    RamEstMb = v.RamEstMb,
+                                    Priority = v.Priority,
+                                    TtlSec = v.TtlSec
+                                });
+                            }
+                            if (snap.Items.Count > 0)
+                            {
+                                _snapshots.Add(snap);
+                                createdSnapshotId = snap.SnapshotId;
+                            }
+                        }
+                        foreach (var v in victims)
+                        {
+                            _leases.Remove(v);
+                            evictedIds.Add(v.LeaseId);
+                            CooperativeUnload(v, "evicted_for_" + module);
+                            if (v.WorkerPid > 0 && !AnyOtherLeaseUsesPidLocked(v.WorkerPid, v.LeaseId))
+                            {
+                                StopWorkerPid(v.WorkerPid, "evicted_for_" + module);
+                            }
+                        }
+                        if (victims.Count > 0)
+                        {
+                            PersistLeasesLocked();
+                            Thread.Sleep(700);
+                            hw = RefreshHardware();
+                            freeRamMb = JsonUtil.GetInt(hw, "free_ram_mb", freeRamMb);
+                            freeVramMb = JsonUtil.GetInt(hw, "free_vram_mb", freeVramMb);
+                            freePfMb = (long)JsonUtil.GetDouble(hw, "free_pagefile_mb", freePfMb);
+                            ComputeCommittedBudgetsLocked(out commVram, out unallocVram, out commRam, out unallocRam);
+                            effectiveFreeVramMb = Math.Max(0, freeVramMb - unallocVram);
+                            effectiveFreeRamMb = Math.Max(0, freeRamMb - unallocRam);
                         }
                     }
-                    foreach (var v in victims)
+
+                    // Select optimal execution tier
+                    if (runtimePreference == "cpu_ram")
                     {
-                        _leases.Remove(v);
-                        evictedIds.Add(v.LeaseId);
-                        if (v.WorkerPid > 0 && !AnyOtherLeaseUsesPidLocked(v.WorkerPid, v.LeaseId))
+                        executionMode = "cpu_ram";
+                        vramEstMb = 0;
+                        fitOff = false;
+                        numParallel = 1;
+                        ramEstMb = Math.Max(reqRamEstMb, Math.Max(1024, (int)(modelSizeGb * 1024) + 512));
+                        runtimeTierReason = "Explicitly requested CPU + RAM runtime";
+                    }
+                    else if (!gpuFound || totalVramMb <= 0)
+                    {
+                        if (requireGpu)
                         {
-                            StopWorkerPid(v.WorkerPid, "evicted_for_" + module);
+                            throw new LeaseConflictException(409, "no_gpu",
+                                string.Format("No NVIDIA GPU detected for '{0}' (require_gpu=true).", module),
+                                new Dictionary<string, object> { { "suggested_fallback", "cpu_ram" }, { "waited_sec", waitedSec } });
+                        }
+                        executionMode = "cpu_ram";
+                        vramEstMb = 0;
+                        fitOff = false;
+                        numParallel = 1;
+                        ramEstMb = Math.Max(reqRamEstMb, Math.Max(1024, (int)(modelSizeGb * 1024) + 512));
+                        runtimeTierReason = "No NVIDIA GPU detected; allocated CPU + RAM runtime";
+                    }
+                    else if (p0OccupyingGpu)
+                    {
+                        if (!allowCpuFallback || requireGpu)
+                        {
+                            throw new LeaseConflictException(
+                                409,
+                                "busy_with_p0",
+                                string.Format("Active P0 session '{0}' (lease={1}, priority={2}) is occupying GPU; '{3}' cannot preempt.", p0GpuLease.Module, p0GpuLease.LeaseId, p0GpuLease.Priority, module),
+                                new Dictionary<string, object> { { "suggested_fallback", "cpu_ram" }, { "effective_free_vram_mb", effectiveFreeVramMb }, { "effective_free_ram_mb", effectiveFreeRamMb }, { "waited_sec", waitedSec } }
+                            );
+                        }
+                        executionMode = "cpu_ram";
+                        vramEstMb = 0;
+                        fitOff = false;
+                        numParallel = 1;
+                        ramEstMb = Math.Max(reqRamEstMb, Math.Max(1024, (int)(modelSizeGb * 1024) + 512));
+                        runtimeTierReason = string.Format("GPU busy with protected P0 session '{0}'; allocated isolated CPU + RAM runtime", p0GpuLease.Module);
+                    }
+                    else if (effectiveFreeVramMb >= baseVramEstMb + 256 && runtimePreference != "gpu_cpu_offload")
+                    {
+                        executionMode = "gpu";
+                        fitOff = (totalVramGb >= 5.5 && effectiveFreeVramMb >= 5400 && modelSizeGb > 0 && modelSizeGb <= 6.0 && numCtx <= 16384);
+                        vramEstMb = Math.Max(512, Math.Min(effectiveFreeVramMb - 128, baseVramEstMb));
+                        ramEstMb = Math.Max(reqRamEstMb, 512);
+                        runtimeTierReason = string.Format("Full GPU runtime ({0} MB free VRAM >= {1} MB model)", effectiveFreeVramMb, baseVramEstMb);
+                    }
+                    else if (allowGpuCpuOffload && effectiveFreeVramMb >= 1400)
+                    {
+                        executionMode = "gpu_cpu_offload";
+                        fitOff = false;
+                        numParallel = 1;
+                        vramEstMb = Math.Max(512, effectiveFreeVramMb - 384);
+                        int spillMb = Math.Max(512, baseVramEstMb - vramEstMb + 512);
+                        ramEstMb = Math.Max(reqRamEstMb, spillMb);
+                        runtimeTierReason = string.Format("Hybrid GPU+CPU offload ({0} MB free VRAM < {1} MB full model; spilling remaining layers to RAM)", effectiveFreeVramMb, baseVramEstMb);
+                    }
+                    else
+                    {
+                        if (!allowCpuFallback || requireGpu)
+                        {
+                            throw new LeaseConflictException(
+                                409,
+                                higherPriorityGpu ? "busy_with_higher_priority" : "insufficient_vram",
+                                string.Format("Insufficient free/uncommitted GPU VRAM for '{0}': requires {1} MB, effective available {2} MB.", module, baseVramEstMb, effectiveFreeVramMb),
+                                new Dictionary<string, object> { { "suggested_fallback", "cpu_ram" }, { "effective_free_vram_mb", effectiveFreeVramMb }, { "effective_free_ram_mb", effectiveFreeRamMb }, { "waited_sec", waitedSec } }
+                            );
+                        }
+                        executionMode = "cpu_ram";
+                        vramEstMb = 0;
+                        fitOff = false;
+                        numParallel = 1;
+                        ramEstMb = Math.Max(reqRamEstMb, Math.Max(1024, (int)(modelSizeGb * 1024) + 512));
+                        runtimeTierReason = string.Format("Insufficient free GPU VRAM ({0} MB free); allocated CPU + RAM runtime", effectiveFreeVramMb);
+                    }
+
+                    // Validate RAM admission cleanly without falsely blocking Windows standby-cached hosts
+                    if (hasExplicitMinRam && freeRamMb > 0 && minRamMb > effectiveFreeRamMb)
+                    {
+                        throw new LeaseConflictException(
+                            409,
+                            "insufficient_ram",
+                            string.Format("Insufficient free system RAM for '{0}': requires {1} MB, effective available {2} MB.", module, minRamMb, effectiveFreeRamMb)
+                        );
+                    }
+                    long effectiveCommitMb = Math.Max((long)effectiveFreeRamMb, Math.Min(Math.Max(0L, freePfMb - 1024L), (long)(totalRamMb * 0.85)));
+                    if (effectiveFreeRamMb < 768 && effectiveCommitMb < 2048)
+                    {
+                        throw new LeaseConflictException(
+                            409,
+                            "insufficient_ram",
+                            string.Format("System RAM and pagefile critically low for '{0}': free RAM={1} MB, free pagefile={2} MB.", module, effectiveFreeRamMb, freePfMb)
+                        );
+                    }
+                    if (effectiveFreeRamMb < ramEstMb && numCtx > 16384)
+                    {
+                        numCtx = 16384;
+                        runtimeTierReason += " (context capped at 16384 for RAM headroom)";
+                    }
+
+                    // Check if an existing warm Ollama worker already matches this exact execution mode + context + store
+                    if (engine == "ollama" && !exclusive)
+                    {
+                        foreach (var existing in _leases)
+                        {
+                            if (existing.Engine == "ollama" &&
+                                string.Equals(existing.ModelsDir, modelsDir, StringComparison.OrdinalIgnoreCase) &&
+                                string.Equals(existing.ExecutionMode ?? "gpu", executionMode, StringComparison.OrdinalIgnoreCase) &&
+                                existing.NumCtx == numCtx &&
+                                existing.FitOff == fitOff &&
+                                string.Equals(existing.KvCacheType, kvType, StringComparison.OrdinalIgnoreCase) &&
+                                existing.WorkerPid > 0 && IsProcessAlive(existing.WorkerPid) && IsTcpListening(existing.Port))
+                            {
+                                string reuseId = "lease-" + (++_leaseSeq).ToString("D4");
+                                var reuseRec = new LeaseRecord
+                                {
+                                    LeaseId = reuseId,
+                                    Module = module,
+                                    Engine = engine,
+                                    Model = string.IsNullOrWhiteSpace(requestedModel) ? baseModel : requestedModel,
+                                    BaseModel = baseModel,
+                                    Domain = resolvedDomain,
+                                    ModelsDir = modelsDir,
+                                    ModelPath = modelPath,
+                                    Port = existing.Port,
+                                    EndpointUrl = existing.EndpointUrl,
+                                    WorkerPid = existing.WorkerPid,
+                                    NumCtx = numCtx,
+                                    KvCacheType = kvType,
+                                    FlashAttention = flashAttn,
+                                    FitOff = fitOff,
+                                    ExecutionMode = executionMode,
+                                    RuntimeTierReason = runtimeTierReason,
+                                    NumParallel = existing.NumParallel,
+                                    VramEstMb = vramEstMb,
+                                    RamEstMb = ramEstMb,
+                                    Priority = priority,
+                                    Exclusive = exclusive,
+                                    ProtectedP0 = protectedP0,
+                                    Restorable = restorable,
+                                    UnloadUrl = reqUnloadUrl,
+                                    CreatedUtc = DateTime.UtcNow,
+                                    LastHeartbeatUtc = DateTime.UtcNow,
+                                    TtlSec = ttlSec,
+                                    Status = "active_reused"
+                                };
+                                _leases.Add(reuseRec);
+                                PersistLeasesLocked();
+                                Log("Reused warm Ollama worker on port " + existing.Port + " for module=" + module + " model=" + reuseRec.Model + " mode=" + executionMode);
+                                return new Dictionary<string, object>
+                                {
+                                    { "ok", true },
+                                    { "reused", true },
+                                    { "lease_id", reuseId },
+                                    { "module", module },
+                                    { "engine", engine },
+                                    { "execution_mode", executionMode },
+                                    { "runtime_tier_reason", runtimeTierReason },
+                                    { "waited_sec", waitedSec },
+                                    { "vram_est_mb", vramEstMb },
+                                    { "ram_est_mb", ramEstMb },
+                                    { "endpoint_url", reuseRec.EndpointUrl },
+                                    { "port", reuseRec.Port },
+                                    { "worker_pid", reuseRec.WorkerPid },
+                                    { "model", reuseRec.Model },
+                                    { "base_model", baseModel },
+                                    { "domain", resolvedDomain },
+                                    { "models_dir", modelsDir },
+                                    { "num_ctx", numCtx },
+                                    { "kv_cache_type", kvType },
+                                    { "flash_attention", flashAttn },
+                                    { "num_parallel", reuseRec.NumParallel },
+                                    { "evicted_leases", evictedIds },
+                                    { "snapshot_id", "" },
+                                    { "hardware", RefreshHardware() }
+                                };
+                            }
                         }
                     }
-                    if (victims.Count > 0)
-                    {
-                        PersistLeasesLocked();
-                        Thread.Sleep(700);
-                        hw = RefreshHardware();
-                        freeRamMb = JsonUtil.GetInt(hw, "free_ram_mb", freeRamMb);
-                        freeVramMb = JsonUtil.GetInt(hw, "free_vram_mb", freeVramMb);
-                    }
-                }
-
-                // 3. Enforce minimum RAM gate for RAM-heavy / CPU-offloaded workloads
-                if (minRamMb > 0 && freeRamMb > 0 && minRamMb > freeRamMb)
-                {
-                    throw new LeaseConflictException(
-                        409,
-                        "insufficient_ram",
-                        string.Format("Insufficient free system RAM for '{0}': requires {1} MB, available {2} MB.", module, minRamMb, freeRamMb)
-                    );
                 }
 
                 string leaseId = "lease-" + (++_leaseSeq).ToString("D4");
+                if (!string.IsNullOrEmpty(createdSnapshotId))
+                {
+                    foreach (var s in _snapshots)
+                    {
+                        if (s.SnapshotId == createdSnapshotId) s.TriggerLeaseId = leaseId;
+                    }
+                    PersistSnapshotsLocked();
+                }
                 var reservedPorts = new HashSet<int>();
                 foreach (var l in _leases) if (l.Port > 0) reservedPorts.Add(l.Port);
 
-                if (engine == "gpu-slot")
+                if (engine == "gpu-slot" || engine == "managed-worker")
                 {
                     var slotRec = new LeaseRecord
                     {
                         LeaseId = leaseId,
                         Module = module,
-                        Engine = "gpu-slot",
+                        Engine = engine,
                         Model = requestedModel,
                         BaseModel = baseModel,
                         Domain = resolvedDomain,
                         ModelsDir = modelsDir,
                         ModelPath = modelPath,
-                        Port = 0,
-                        EndpointUrl = "",
-                        WorkerPid = 0,
+                        Port = reqPort,
+                        EndpointUrl = reqEndpointUrl,
+                        WorkerPid = reqWorkerPid,
                         NumCtx = 0,
                         KvCacheType = "",
                         FlashAttention = false,
+                        ExecutionMode = executionMode,
+                        RuntimeTierReason = runtimeTierReason,
                         NumParallel = 1,
                         VramEstMb = vramEstMb,
                         RamEstMb = reqRamEstMb,
                         Priority = priority,
                         Exclusive = exclusive,
                         ProtectedP0 = protectedP0,
+                        Restorable = restorable,
+                        UnloadUrl = reqUnloadUrl,
                         CreatedUtc = DateTime.UtcNow,
                         LastHeartbeatUtc = DateTime.UtcNow,
                         TtlSec = ttlSec,
@@ -1181,9 +2191,13 @@ namespace JarvisCore
                         { "reused", false },
                         { "lease_id", leaseId },
                         { "module", module },
-                        { "engine", "gpu-slot" },
+                        { "engine", engine },
+                        { "execution_mode", executionMode },
+                        { "runtime_tier_reason", runtimeTierReason },
+                        { "worker_pid", reqWorkerPid },
                         { "models_dir", modelsDir },
                         { "evicted_leases", evictedIds },
+                        { "snapshot_id", createdSnapshotId },
                         {
                             "env",
                             new Dictionary<string, object>
@@ -1212,22 +2226,37 @@ namespace JarvisCore
                     if (!File.Exists(ollamaExe))
                         throw new FileNotFoundException("Core Ollama runtime not found at: " + ollamaExe);
 
+                    bool isCpuOnly = (executionMode == "cpu_ram");
+                    bool effectiveFlashAttn = flashAttn || !string.Equals(kvType, "f16", StringComparison.OrdinalIgnoreCase);
                     var env = new Dictionary<string, string>
                     {
                         { "OLLAMA_MODELS", modelsDir },
                         { "OLLAMA_HOST", "127.0.0.1:" + port },
                         { "OLLAMA_NO_CLOUD", "1" },
                         { "OLLAMA_CONTEXT_LENGTH", numCtx.ToString() },
-                        { "OLLAMA_FLASH_ATTENTION", flashAttn ? "1" : "0" },
-                        { "OLLAMA_KV_CACHE_TYPE", kvType },
+                        { "OLLAMA_FLASH_ATTENTION", effectiveFlashAttn ? "1" : "0" },
+                        { "OLLAMA_KV_CACHE_TYPE", effectiveFlashAttn ? kvType : "f16" },
                         { "OLLAMA_KEEP_ALIVE", "10m" },
                         { "OLLAMA_NUM_PARALLEL", numParallel.ToString() },
                         { "OLLAMA_MAX_LOADED_MODELS", "1" },
                         { "OLLAMA_GPU_OVERHEAD", "0" },
                         { "NO_PROXY", "127.0.0.1,localhost" }
                     };
-                    if (fitOff) env["LLAMA_ARG_FIT"] = "off";
-                    else env["LLAMA_ARG_FIT_TARGET"] = "0";
+                    if (isCpuOnly)
+                    {
+                        env["CUDA_VISIBLE_DEVICES"] = "-1";
+                        env["OLLAMA_LLM_LIBRARY"] = "cpu";
+                        env["OLLAMA_VULKAN"] = "0";
+                        env["OLLAMA_IGPU_ENABLE"] = "0";
+                    }
+                    else if (fitOff)
+                    {
+                        env["LLAMA_ARG_FIT"] = "off";
+                    }
+                    else
+                    {
+                        env["LLAMA_ARG_FIT_TARGET"] = "0";
+                    }
 
                     var proc = StartLoggedProcess(ollamaExe, "serve", Path.GetDirectoryName(ollamaExe), env, workerLog);
                     workerPid = proc.Id;
@@ -1279,8 +2308,17 @@ namespace JarvisCore
                     if (string.IsNullOrEmpty(modelPath) || !File.Exists(modelPath))
                         throw new InvalidOperationException("llama-server requires a .gguf file path; got: " + modelPath);
 
-                    string args = string.Format("-m \"{0}\" --host 127.0.0.1 --port {1} -c {2} -ngl 99", modelPath, port, numCtx);
-                    var proc = StartLoggedProcess(llamaExe, args, Path.GetDirectoryName(llamaExe), null, workerLog);
+                    int ngl = 99;
+                    if (executionMode == "cpu_ram") ngl = 0;
+                    else if (executionMode == "gpu_cpu_offload")
+                        ngl = Math.Max(1, Math.Min(32, (int)Math.Round(32.0 * vramEstMb / Math.Max(1, baseVramEstMb))));
+                    string args = string.Format("-m \"{0}\" --host 127.0.0.1 --port {1} -c {2} -ngl {3}", modelPath, port, numCtx, ngl);
+                    Dictionary<string, string> llamaEnv = null;
+                    if (executionMode == "cpu_ram")
+                    {
+                        llamaEnv = new Dictionary<string, string> { { "CUDA_VISIBLE_DEVICES", "-1" } };
+                    }
+                    var proc = StartLoggedProcess(llamaExe, args, Path.GetDirectoryName(llamaExe), llamaEnv, workerLog);
                     workerPid = proc.Id;
 
                     bool ready = false;
@@ -1304,7 +2342,7 @@ namespace JarvisCore
                 }
                 else
                 {
-                    throw new ArgumentException("Unsupported engine: " + engine + " (expected ollama, llama-server, or gpu-slot)");
+                    throw new ArgumentException("Unsupported engine: " + engine + " (expected ollama, llama-server, gpu-slot, or managed-worker)");
                 }
 
                 var rec = new LeaseRecord
@@ -1324,12 +2362,16 @@ namespace JarvisCore
                     KvCacheType = kvType,
                     FlashAttention = flashAttn,
                     FitOff = fitOff,
+                    ExecutionMode = executionMode,
+                    RuntimeTierReason = runtimeTierReason,
                     NumParallel = numParallel,
                     VramEstMb = vramEstMb,
-                    RamEstMb = reqRamEstMb,
+                    RamEstMb = ramEstMb,
                     Priority = priority,
                     Exclusive = exclusive,
                     ProtectedP0 = protectedP0,
+                    Restorable = restorable,
+                    UnloadUrl = reqUnloadUrl,
                     CreatedUtc = DateTime.UtcNow,
                     LastHeartbeatUtc = DateTime.UtcNow,
                     TtlSec = ttlSec,
@@ -1337,7 +2379,7 @@ namespace JarvisCore
                 };
                 _leases.Add(rec);
                 PersistLeasesLocked();
-                Log("Provisioned " + engine + " lease=" + leaseId + " module=" + module + " model=" + rec.Model + " port=" + port + " ctx=" + numCtx);
+                Log("Provisioned " + engine + " lease=" + leaseId + " module=" + module + " model=" + rec.Model + " mode=" + executionMode + " port=" + port + " ctx=" + numCtx);
 
                 return new Dictionary<string, object>
                 {
@@ -1346,6 +2388,11 @@ namespace JarvisCore
                     { "lease_id", leaseId },
                     { "module", module },
                     { "engine", engine },
+                    { "execution_mode", executionMode },
+                    { "runtime_tier_reason", runtimeTierReason },
+                    { "waited_sec", waitedSec },
+                    { "vram_est_mb", vramEstMb },
+                    { "ram_est_mb", ramEstMb },
                     { "endpoint_url", endpointUrl },
                     { "port", port },
                     { "worker_pid", workerPid },
@@ -1358,27 +2405,115 @@ namespace JarvisCore
                     { "flash_attention", flashAttn },
                     { "num_parallel", numParallel },
                     { "evicted_leases", evictedIds },
-                    { "hardware", hw }
+                    { "snapshot_id", createdSnapshotId },
+                    { "hardware", RefreshHardware() }
                 };
+            }
+        }
+
+        private void ApplyLeaseTelemetryLocked(LeaseRecord l, Dictionary<string, object> body)
+        {
+            l.LastHeartbeatUtc = DateTime.UtcNow;
+            if (body.ContainsKey("actual_vram_mb"))
+            {
+                int v = Math.Max(0, JsonUtil.GetInt(body, "actual_vram_mb", l.ActualVramMb));
+                l.ActualVramMb = v;
+                if (v > l.PeakVramMb) l.PeakVramMb = v;
+            }
+            if (body.ContainsKey("peak_vram_mb"))
+            {
+                int pv = Math.Max(0, JsonUtil.GetInt(body, "peak_vram_mb", l.PeakVramMb));
+                if (pv > l.PeakVramMb) l.PeakVramMb = pv;
+            }
+            if (body.ContainsKey("actual_ram_mb"))
+            {
+                int r = Math.Max(0, JsonUtil.GetInt(body, "actual_ram_mb", l.ActualRamMb));
+                l.ActualRamMb = r;
+                if (r > l.PeakRamMb) l.PeakRamMb = r;
+            }
+            if (body.ContainsKey("peak_ram_mb"))
+            {
+                int pr = Math.Max(0, JsonUtil.GetInt(body, "peak_ram_mb", l.PeakRamMb));
+                if (pr > l.PeakRamMb) l.PeakRamMb = pr;
+            }
+            if (body.ContainsKey("vram_est_mb"))
+            {
+                int ve = Math.Max(0, JsonUtil.GetInt(body, "vram_est_mb", l.VramEstMb));
+                l.VramEstMb = ve;
+            }
+            if (body.ContainsKey("ram_est_mb"))
+            {
+                int re = Math.Max(0, JsonUtil.GetInt(body, "ram_est_mb", l.RamEstMb));
+                l.RamEstMb = re;
+            }
+            if (body.ContainsKey("worker_pid"))
+            {
+                int wp = JsonUtil.GetInt(body, "worker_pid", l.WorkerPid);
+                if (wp > 0) l.WorkerPid = wp;
+            }
+            if (body.ContainsKey("unload_url"))
+            {
+                l.UnloadUrl = JsonUtil.GetStr(body, "unload_url", l.UnloadUrl ?? "");
+            }
+            if (body.ContainsKey("status"))
+            {
+                string st = JsonUtil.GetStr(body, "status", "");
+                if (!string.IsNullOrWhiteSpace(st)) l.Status = st;
             }
         }
 
         public Dictionary<string, object> Heartbeat(Dictionary<string, object> body)
         {
             string leaseId = JsonUtil.GetStr(body, "lease_id");
+            Dictionary<string, object> leaseDict = null;
             lock (_lock)
             {
                 foreach (var l in _leases)
                 {
                     if (l.LeaseId == leaseId)
                     {
-                        l.LastHeartbeatUtc = DateTime.UtcNow;
+                        ApplyLeaseTelemetryLocked(l, body);
                         PersistLeasesLocked();
-                        return new Dictionary<string, object> { { "ok", true }, { "lease_id", leaseId } };
+                        leaseDict = l.ToDict();
+                        break;
                     }
                 }
             }
+            if (leaseDict != null)
+            {
+                return new Dictionary<string, object> { { "ok", true }, { "lease_id", leaseId }, { "lease", leaseDict } };
+            }
             return new Dictionary<string, object> { { "ok", false }, { "error", "Lease not found: " + leaseId } };
+        }
+
+        public Dictionary<string, object> ReportUsage(Dictionary<string, object> body)
+        {
+            string leaseId = JsonUtil.GetStr(body, "lease_id");
+            Dictionary<string, object> leaseDict = null;
+            lock (_lock)
+            {
+                foreach (var l in _leases)
+                {
+                    if (l.LeaseId == leaseId)
+                    {
+                        ApplyLeaseTelemetryLocked(l, body);
+                        PersistLeasesLocked();
+                        leaseDict = l.ToDict();
+                        break;
+                    }
+                }
+            }
+            if (leaseDict == null)
+            {
+                return new Dictionary<string, object> { { "ok", false }, { "error", "Lease not found: " + leaseId } };
+            }
+            return new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "lease_id", leaseId },
+                { "lease", leaseDict },
+                { "hardware", RefreshHardware() }
+            };
         }
 
         public Dictionary<string, object> ReleaseLease(Dictionary<string, object> body)
@@ -1386,8 +2521,10 @@ namespace JarvisCore
             string leaseId = JsonUtil.GetStr(body, "lease_id");
             string module = JsonUtil.GetStr(body, "module");
             bool unload = !body.ContainsKey("unload") || JsonUtil.GetBool(body, "unload", true);
+            bool autoRestore = JsonUtil.GetBool(body, "auto_restore", false);
             var released = new List<string>();
             var stoppedPids = new List<int>();
+            var restorableSnapIds = new List<string>();
 
             lock (_lock)
             {
@@ -1405,13 +2542,33 @@ namespace JarvisCore
                 {
                     _leases.Remove(m);
                     released.Add(m.LeaseId);
+                    if (unload)
+                    {
+                        CooperativeUnload(m, "released_by_" + m.Module);
+                    }
                     if (unload && m.WorkerPid > 0 && !AnyOtherLeaseUsesPidLocked(m.WorkerPid, m.LeaseId))
                     {
                         StopWorkerPid(m.WorkerPid, "released_by_" + m.Module);
                         stoppedPids.Add(m.WorkerPid);
                     }
                 }
+                foreach (var s in _snapshots)
+                {
+                    if (s.Status == "saved" && released.Contains(s.TriggerLeaseId))
+                    {
+                        restorableSnapIds.Add(s.SnapshotId);
+                    }
+                }
                 if (matches.Count > 0) PersistLeasesLocked();
+            }
+
+            var autoRestored = new List<Dictionary<string, object>>();
+            if (autoRestore && restorableSnapIds.Count > 0)
+            {
+                foreach (var sid in restorableSnapIds)
+                {
+                    autoRestored.Add(RestoreSnapshot(new Dictionary<string, object> { { "snapshot_id", sid } }));
+                }
             }
 
             Log("Released leases=[" + string.Join(",", released.ToArray()) + "] unload=" + unload);
@@ -1419,34 +2576,966 @@ namespace JarvisCore
             {
                 { "ok", true },
                 { "released_leases", released },
-                { "stopped_pids", stoppedPids }
+                { "stopped_pids", stoppedPids },
+                { "restorable_snapshot_ids", restorableSnapIds },
+                { "auto_restored", autoRestored }
+            };
+        }
+
+        public Dictionary<string, object> GetSnapshots()
+        {
+            var list = new List<Dictionary<string, object>>();
+            lock (_lock)
+            {
+                foreach (var s in _snapshots) list.Add(s.ToDict());
+            }
+            return new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "count", list.Count },
+                { "snapshots", list }
+            };
+        }
+
+        public Dictionary<string, object> RestoreSnapshot(Dictionary<string, object> body)
+        {
+            string snapId = JsonUtil.GetStr(body, "snapshot_id", "");
+            string triggerLeaseId = JsonUtil.GetStr(body, "trigger_lease_id", "");
+            RuntimeSnapshotRecord target = null;
+            var itemsCopy = new List<SnapshotItem>();
+
+            lock (_lock)
+            {
+                for (int i = _snapshots.Count - 1; i >= 0; i--)
+                {
+                    var s = _snapshots[i];
+                    if (!string.IsNullOrEmpty(snapId))
+                    {
+                        if (s.SnapshotId == snapId) { target = s; break; }
+                    }
+                    else if (!string.IsNullOrEmpty(triggerLeaseId))
+                    {
+                        if (s.TriggerLeaseId == triggerLeaseId && s.Status == "saved") { target = s; break; }
+                    }
+                    else if (s.Status == "saved")
+                    {
+                        target = s;
+                        break;
+                    }
+                }
+                if (target == null)
+                {
+                    return new Dictionary<string, object> { { "ok", false }, { "error", "No matching restorable snapshot found." } };
+                }
+                target.Status = "restoring";
+                foreach (var it in target.Items) itemsCopy.Add(it);
+                PersistSnapshotsLocked();
+            }
+
+            var results = new List<Dictionary<string, object>>();
+            bool allOk = true;
+            bool anyOk = false;
+            foreach (var it in itemsCopy)
+            {
+                try
+                {
+                    var acqBody = new Dictionary<string, object>
+                    {
+                        { "module", it.Module },
+                        { "engine", it.Engine },
+                        { "model", it.Model },
+                        { "domain", it.Domain },
+                        { "models_dir", it.ModelsDir ?? "" },
+                        { "num_ctx", it.NumCtx },
+                        { "kv_cache_type", string.IsNullOrEmpty(it.KvCacheType) ? "q8_0" : it.KvCacheType },
+                        { "flash_attention", it.FlashAttention },
+                        { "num_parallel", it.NumParallel },
+                        { "vram_est_mb", it.VramEstMb },
+                        { "ram_est_mb", it.RamEstMb },
+                        { "priority", it.Priority },
+                        { "ttl_sec", it.TtlSec }
+                    };
+                    var res = AcquireRuntime(acqBody);
+                    anyOk = true;
+                    results.Add(new Dictionary<string, object>
+                    {
+                        { "ok", true },
+                        { "module", it.Module },
+                        { "model", it.Model },
+                        { "lease_id", JsonUtil.GetStr(res, "lease_id") },
+                        { "endpoint_url", JsonUtil.GetStr(res, "endpoint_url") }
+                    });
+                }
+                catch (Exception ex)
+                {
+                    allOk = false;
+                    results.Add(new Dictionary<string, object>
+                    {
+                        { "ok", false },
+                        { "module", it.Module },
+                        { "model", it.Model },
+                        { "error", ex.Message }
+                    });
+                }
+            }
+
+            lock (_lock)
+            {
+                if (itemsCopy.Count == 0) target.Status = "restored";
+                else if (allOk && anyOk) target.Status = "restored";
+                else if (anyOk) target.Status = "partial_restored";
+                else target.Status = "restore_failed";
+                PersistSnapshotsLocked();
+            }
+
+            return new Dictionary<string, object>
+            {
+                { "ok", anyOk || itemsCopy.Count == 0 },
+                { "snapshot_id", target.SnapshotId },
+                { "status", target.Status },
+                { "restored", results }
             };
         }
 
         public Dictionary<string, object> StopAllWorkers()
         {
-            var stopped = new List<string>();
+            var stoppedLeases = new List<string>();
+            var stoppedServices = new List<string>();
             lock (_lock)
             {
                 foreach (var l in _leases)
                 {
-                    stopped.Add(l.LeaseId);
+                    stoppedLeases.Add(l.LeaseId);
+                    CooperativeUnload(l, "stop_all");
                     if (l.WorkerPid > 0) StopWorkerPid(l.WorkerPid, "stop_all");
                 }
                 _leases.Clear();
                 PersistLeasesLocked();
             }
+
+            List<ServiceRuntimeRecord> svcsCopy;
+            lock (_lock)
+            {
+                svcsCopy = new List<ServiceRuntimeRecord>(_services.Values);
+            }
+            foreach (var svc in svcsCopy)
+            {
+                if (string.IsNullOrWhiteSpace(svc.StopScript)) continue;
+                try
+                {
+                    if (svc.Status == "running" || CheckServiceHealth(svc, 500))
+                    {
+                        StopService(svc.ModuleId, "core_shutdown", false);
+                        stoppedServices.Add(svc.ModuleId);
+                    }
+                }
+                catch { }
+            }
+
             return new Dictionary<string, object>
             {
                 { "ok", true },
-                { "stopped_leases", stopped }
+                { "stopped_leases", stoppedLeases },
+                { "stopped_services", stoppedServices }
             };
+        }
+
+        private void RecordEvent(string kind, string moduleId, string detail, Dictionary<string, object> data = null)
+        {
+            var rec = new LifecycleEventRecord
+            {
+                EventId = "evt-" + Interlocked.Increment(ref _eventSeq).ToString("D5"),
+                TimestampUtc = DateTime.UtcNow.ToString("o"),
+                Kind = kind ?? "",
+                ModuleId = moduleId ?? "",
+                Detail = detail ?? "",
+                Data = data ?? new Dictionary<string, object>()
+            };
+            List<Dictionary<string, object>> snap = null;
+            lock (_eventLock)
+            {
+                _events.Add(rec);
+                if (_events.Count > 200) _events.RemoveRange(0, _events.Count - 200);
+                snap = new List<Dictionary<string, object>>(_events.Count);
+                foreach (var e in _events) snap.Add(e.ToDict());
+            }
+            Log("[" + rec.Kind + "] module=" + rec.ModuleId + " " + rec.Detail);
+            WriteStateJson("events.json", new Dictionary<string, object>
+            {
+                { "updated_utc", DateTime.UtcNow.ToString("o") },
+                { "count", snap.Count },
+                { "events", snap }
+            });
+        }
+
+        private static bool MatchesModule(string candidate, ServiceRuntimeRecord svc)
+        {
+            if (string.IsNullOrWhiteSpace(candidate) || svc == null) return false;
+            return string.Equals(candidate, svc.ModuleId, StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(candidate, svc.Folder, StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(candidate, svc.WorkspaceFolder, StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(candidate, svc.Domain, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private int CountActiveLeasesForServiceLocked(ServiceRuntimeRecord svc)
+        {
+            int count = 0;
+            foreach (var l in _leases)
+            {
+                if (MatchesModule(l.Module, svc) || MatchesModule(l.Domain, svc)) count++;
+            }
+            return count;
+        }
+
+        private void PersistServicesState()
+        {
+            try
+            {
+                var list = new List<Dictionary<string, object>>();
+                lock (_lock)
+                {
+                    foreach (var id in _moduleOrder)
+                    {
+                        ServiceRuntimeRecord svc;
+                        if (!_services.TryGetValue(id, out svc)) continue;
+                        int lc = CountActiveLeasesForServiceLocked(svc);
+                        list.Add(svc.ToDict(lc, svc.Status == "running"));
+                    }
+                }
+                WriteStateJson("services.json", new Dictionary<string, object>
+                {
+                    { "updated_utc", DateTime.UtcNow.ToString("o") },
+                    { "count", list.Count },
+                    { "services", list }
+                });
+            }
+            catch { }
+        }
+
+        public void LoadModuleCatalog(bool probeHealth = true)
+        {
+            string manifestPath = Path.Combine(_jarvisRoot, "modules", "modules.json");
+            if (!File.Exists(manifestPath)) return;
+            try
+            {
+                var doc = JsonUtil.TryParseAny(File.ReadAllText(manifestPath, Encoding.UTF8)) as Dictionary<string, object>;
+                var arr = doc != null && doc.ContainsKey("modules") ? doc["modules"] as System.Collections.IEnumerable : null;
+                if (arr == null) return;
+
+                Dictionary<string, Dictionary<string, object>> savedMap = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
+                string savedPath = Path.Combine(_stateDir, "services.json");
+                if (File.Exists(savedPath))
+                {
+                    try
+                    {
+                        var sp = JsonUtil.TryParseAny(File.ReadAllText(savedPath, Encoding.UTF8)) as Dictionary<string, object>;
+                        var sarr = sp != null && sp.ContainsKey("services") ? sp["services"] as System.Collections.IEnumerable : null;
+                        if (sarr != null)
+                        {
+                            foreach (var si in sarr)
+                            {
+                                var sd = si as Dictionary<string, object>;
+                                if (sd == null) continue;
+                                string sm = JsonUtil.GetStr(sd, "module");
+                                if (!string.IsNullOrEmpty(sm)) savedMap[sm] = sd;
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
+                var loadedOrder = new List<string>();
+                var loadedRecs = new List<ServiceRuntimeRecord>();
+                lock (_lock)
+                {
+                    foreach (var item in arr)
+                    {
+                        var md = item as Dictionary<string, object>;
+                        if (md == null) continue;
+                        string id = JsonUtil.GetStr(md, "id");
+                        if (string.IsNullOrWhiteSpace(id)) continue;
+                        loadedOrder.Add(id);
+
+                        ServiceRuntimeRecord svc;
+                        bool isNew = false;
+                        if (!_services.TryGetValue(id, out svc))
+                        {
+                            svc = new ServiceRuntimeRecord { ModuleId = id };
+                            _services[id] = svc;
+                            isNew = true;
+                        }
+
+                        svc.Folder = JsonUtil.GetStr(md, "folder", id);
+                        svc.WorkspaceFolder = JsonUtil.GetStr(md, "workspace_folder", id);
+                        svc.WorkspaceDir = Path.Combine(_workspacesRoot, svc.WorkspaceFolder);
+                        try { Directory.CreateDirectory(svc.WorkspaceDir); } catch { }
+                        svc.Domain = JsonUtil.GetStr(md, "domain", id);
+                        svc.Role = JsonUtil.GetStr(md, "role", "");
+                        svc.McpBat = JsonUtil.GetStr(md, "mcp_bat", "MCP_SERVER.bat");
+
+                        var sd = md.ContainsKey("service") ? md["service"] as Dictionary<string, object> : null;
+                        if (sd != null)
+                        {
+                            svc.Startup = JsonUtil.GetStr(sd, "startup", "on_demand").ToLowerInvariant();
+                            svc.Host = JsonUtil.GetStr(sd, "host", "127.0.0.1");
+                            svc.DefaultPort = JsonUtil.GetInt(sd, "port", 0);
+                            svc.PortFile = JsonUtil.GetStr(sd, "port_file", "");
+                            svc.HealthPath = JsonUtil.GetStr(sd, "health_path", "");
+                            svc.HealthOkField = JsonUtil.GetStr(sd, "health_ok_field", "ok");
+                            svc.StartScript = JsonUtil.GetStr(sd, "start_script", "");
+                            svc.StopScript = JsonUtil.GetStr(sd, "stop_script", "");
+                            svc.StartupTimeoutSec = Math.Max(5, JsonUtil.GetInt(sd, "startup_timeout_sec", 30));
+                            svc.IdleTtlSec = Math.Max(0, JsonUtil.GetInt(sd, "idle_ttl_sec", 300));
+                            svc.MinRamMb = Math.Max(0, JsonUtil.GetInt(sd, "min_ram_mb", 0));
+                            svc.MinVramMb = Math.Max(0, JsonUtil.GetInt(sd, "min_vram_mb", 0));
+                            svc.RequiresGpu = JsonUtil.GetBool(sd, "requires_gpu", false);
+                            svc.ProtectedIfActiveLease = JsonUtil.GetBool(sd, "protected_if_active_lease", true);
+                        }
+                        if (string.IsNullOrWhiteSpace(svc.StopScript))
+                            svc.StopScript = JsonUtil.GetStr(md, "stop_script", "");
+
+                        if (isNew && savedMap.ContainsKey(id))
+                        {
+                            var prev = savedMap[id];
+                            svc.WakeCount = JsonUtil.GetInt(prev, "wake_count", 0);
+                            svc.EvictionCount = JsonUtil.GetInt(prev, "eviction_count", 0);
+                            svc.EvictionReason = JsonUtil.GetStr(prev, "eviction_reason", "");
+                            string le = JsonUtil.GetStr(prev, "last_evicted_utc", "");
+                            DateTime parsedDt;
+                            if (!string.IsNullOrEmpty(le) && DateTime.TryParse(le, null, System.Globalization.DateTimeStyles.RoundtripKind, out parsedDt))
+                                svc.LastEvictedUtc = parsedDt.ToUniversalTime();
+                        }
+
+                        svc.ResolvedPort = svc.ResolveLivePort(_jarvisRoot);
+                        if (svc.ResolvedPort > 0) svc.EndpointUrl = "http://" + svc.Host + ":" + svc.ResolvedPort;
+                        loadedRecs.Add(svc);
+                    }
+                    _moduleOrder.Clear();
+                    _moduleOrder.AddRange(loadedOrder);
+                }
+
+                if (probeHealth)
+                {
+                    foreach (var svc in loadedRecs)
+                    {
+                        if (!string.IsNullOrWhiteSpace(svc.HealthPath) && CheckServiceHealth(svc, 600))
+                        {
+                            svc.Status = "running";
+                            if (svc.StartedUtc == DateTime.MinValue) svc.StartedUtc = DateTime.UtcNow;
+                            if (svc.LastUsedUtc == DateTime.MinValue) svc.LastUsedUtc = DateTime.UtcNow;
+                        }
+                        else if (svc.Status == "running")
+                        {
+                            svc.Status = "stopped";
+                        }
+                    }
+                }
+                PersistServicesState();
+            }
+            catch (Exception ex)
+            {
+                Log("LoadModuleCatalog failed: " + ex.Message);
+            }
+        }
+
+        private bool CheckServiceHealth(ServiceRuntimeRecord svc, int timeoutMs = 1000)
+        {
+            if (svc == null) return false;
+            int port = svc.ResolveLivePort(_jarvisRoot);
+            svc.ResolvedPort = port;
+            if (port <= 0) return false;
+            svc.EndpointUrl = "http://" + svc.Host + ":" + port;
+            if (string.IsNullOrWhiteSpace(svc.HealthPath))
+                return IsTcpListening(port);
+
+            string raw = TryHttpGet(svc.EndpointUrl + svc.HealthPath, timeoutMs);
+            if (string.IsNullOrWhiteSpace(raw)) return false;
+            if (string.IsNullOrWhiteSpace(svc.HealthOkField)) return true;
+            var obj = JsonUtil.TryParseAny(raw) as Dictionary<string, object>;
+            if (obj == null) return true;
+            return JsonUtil.GetBool(obj, svc.HealthOkField, true);
+        }
+
+        private ServiceRuntimeRecord FindService(string moduleId)
+        {
+            if (string.IsNullOrWhiteSpace(moduleId)) return null;
+            ServiceRuntimeRecord svc = null;
+            lock (_lock)
+            {
+                if (_services.TryGetValue(moduleId, out svc)) return svc;
+                foreach (var kv in _services)
+                {
+                    if (MatchesModule(moduleId, kv.Value)) return kv.Value;
+                }
+            }
+            LoadModuleCatalog(false);
+            lock (_lock)
+            {
+                if (_services.TryGetValue(moduleId, out svc)) return svc;
+                foreach (var kv in _services)
+                {
+                    if (MatchesModule(moduleId, kv.Value)) return kv.Value;
+                }
+            }
+            return null;
+        }
+
+        private int RunModuleLifecycleScript(ServiceRuntimeRecord svc, string relScript, string label, int timeoutMs)
+        {
+            string modDir = Path.Combine(_jarvisRoot, "modules", svc.Folder);
+            string fullScript = Path.GetFullPath(Path.Combine(modDir, relScript.Replace('/', Path.DirectorySeparatorChar)));
+            if (!File.Exists(fullScript))
+                throw new FileNotFoundException("Module script not found: " + fullScript);
+
+            string exe = "cmd.exe";
+            string args = "/c \"" + fullScript + "\"";
+            if (fullScript.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase))
+            {
+                exe = "powershell.exe";
+                args = "-NoProfile -ExecutionPolicy Bypass -File \"" + fullScript + "\"";
+            }
+
+            string svcLog = Path.Combine(_logsDir, "service_" + svc.ModuleId + ".log");
+            var env = new Dictionary<string, string>
+            {
+                { "JARVIS_CORE_URL", "http://127.0.0.1:" + _port },
+                { "JARVIS_MODULE_ID", svc.ModuleId },
+                { "JARVIS_WORKSPACE_DIR", svc.WorkspaceDir }
+            };
+            using (var proc = StartLoggedProcess(exe, args, modDir, env, svcLog))
+            {
+                if (!proc.WaitForExit(timeoutMs))
+                {
+                    try { proc.Kill(); } catch { }
+                    return -1;
+                }
+                return proc.ExitCode;
+            }
+        }
+
+        public Dictionary<string, object> GetServices(bool liveProbe = true)
+        {
+            LoadModuleCatalog(liveProbe);
+            var outList = new List<Dictionary<string, object>>();
+            List<ServiceRuntimeRecord> snapshot;
+            lock (_lock)
+            {
+                snapshot = new List<ServiceRuntimeRecord>();
+                foreach (var id in _moduleOrder)
+                {
+                    ServiceRuntimeRecord svc;
+                    if (_services.TryGetValue(id, out svc)) snapshot.Add(svc);
+                }
+            }
+            foreach (var svc in snapshot)
+            {
+                bool healthy = false;
+                if (svc.Startup == "task_worker")
+                {
+                    int lc;
+                    lock (_lock) { lc = CountActiveLeasesForServiceLocked(svc); }
+                    healthy = (lc > 0);
+                    outList.Add(svc.ToDict(lc, healthy));
+                }
+                else
+                {
+                    healthy = liveProbe ? CheckServiceHealth(svc, 700) : (svc.Status == "running");
+                    if (healthy)
+                    {
+                        svc.Status = "running";
+                        if (svc.StartedUtc == DateTime.MinValue) svc.StartedUtc = DateTime.UtcNow;
+                        if (svc.LastUsedUtc == DateTime.MinValue) svc.LastUsedUtc = DateTime.UtcNow;
+                    }
+                    else if (svc.Status == "running")
+                    {
+                        svc.Status = "stopped";
+                    }
+                    int lc;
+                    lock (_lock) { lc = CountActiveLeasesForServiceLocked(svc); }
+                    outList.Add(svc.ToDict(lc, healthy));
+                }
+            }
+            return new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "count", outList.Count },
+                { "services", outList }
+            };
+        }
+
+        public Dictionary<string, object> GetEvents(int limit = 60)
+        {
+            var outList = new List<Dictionary<string, object>>();
+            lock (_eventLock)
+            {
+                int start = Math.Max(0, _events.Count - Math.Max(1, Math.Min(200, limit)));
+                for (int i = _events.Count - 1; i >= start; i--)
+                {
+                    outList.Add(_events[i].ToDict());
+                }
+            }
+            return new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "count", outList.Count },
+                { "events", outList }
+            };
+        }
+
+        public Dictionary<string, object> TouchService(string moduleId)
+        {
+            var svc = FindService(moduleId);
+            if (svc == null) throw new LeaseConflictException(404, "unknown_module", "Unknown module: " + moduleId);
+            svc.LastUsedUtc = DateTime.UtcNow;
+            bool healthy = CheckServiceHealth(svc, 700);
+            if (healthy) svc.Status = "running";
+            PersistServicesState();
+            int lc;
+            lock (_lock) { lc = CountActiveLeasesForServiceLocked(svc); }
+            return new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "module", svc.ModuleId },
+                { "service", svc.ToDict(lc, healthy) }
+            };
+        }
+
+        public Dictionary<string, object> EnsureServiceStarted(string moduleId, Dictionary<string, object> body = null)
+        {
+            var svc = FindService(moduleId);
+            if (svc == null) throw new LeaseConflictException(404, "unknown_module", "Unknown module: " + moduleId);
+
+            if (svc.Startup == "task_worker" || string.IsNullOrWhiteSpace(svc.StartScript))
+            {
+                svc.LastUsedUtc = DateTime.UtcNow;
+                int lc;
+                lock (_lock) { lc = CountActiveLeasesForServiceLocked(svc); }
+                PersistServicesState();
+                return new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "module", svc.ModuleId },
+                    { "task_worker", true },
+                    { "woke_on_demand", false },
+                    { "service", svc.ToDict(lc, lc > 0) }
+                };
+            }
+
+            lock (svc.StartLock)
+            {
+                if (CheckServiceHealth(svc, 900))
+                {
+                    svc.Status = "running";
+                    if (svc.StartedUtc == DateTime.MinValue) svc.StartedUtc = DateTime.UtcNow;
+                    svc.LastUsedUtc = DateTime.UtcNow;
+                    PersistServicesState();
+                    int lcOk;
+                    lock (_lock) { lcOk = CountActiveLeasesForServiceLocked(svc); }
+                    return new Dictionary<string, object>
+                    {
+                        { "ok", true },
+                        { "module", svc.ModuleId },
+                        { "already_running", true },
+                        { "woke_on_demand", false },
+                        { "endpoint_url", svc.EndpointUrl },
+                        { "service", svc.ToDict(lcOk, true) }
+                    };
+                }
+
+                if (svc.MinRamMb > 0)
+                {
+                    var hw = RefreshHardware();
+                    int freeRam = JsonUtil.GetInt(hw, "effective_free_ram_mb", 0);
+                    int freePf = JsonUtil.GetInt(hw, "free_pagefile_mb", 0);
+                    if (freeRam < svc.MinRamMb)
+                    {
+                        EvictIdleServices(-1, true);
+                        hw = RefreshHardware();
+                        freeRam = JsonUtil.GetInt(hw, "effective_free_ram_mb", 0);
+                        freePf = JsonUtil.GetInt(hw, "free_pagefile_mb", 0);
+                        if (freeRam < Math.Min(svc.MinRamMb, 256) && freePf < svc.MinRamMb)
+                        {
+                            throw new LeaseConflictException(409, "insufficient_ram",
+                                "Insufficient free memory (RAM=" + freeRam + " MB, commit=" + freePf + " MB) to wake module " + svc.ModuleId);
+                        }
+                    }
+                }
+
+                var sw = Stopwatch.StartNew();
+                svc.Status = "starting";
+                RecordEvent("service_wake", svc.ModuleId, "Waking on-demand service via " + svc.StartScript, null);
+
+                int scriptExit = RunModuleLifecycleScript(svc, svc.StartScript, "start", Math.Max(15000, svc.StartupTimeoutSec * 1000));
+                DateTime deadline = DateTime.UtcNow.AddSeconds(svc.StartupTimeoutSec);
+                bool ready = CheckServiceHealth(svc, 1000);
+                while (!ready && DateTime.UtcNow < deadline)
+                {
+                    Thread.Sleep(350);
+                    ready = CheckServiceHealth(svc, 1000);
+                }
+
+                if (!ready)
+                {
+                    svc.Status = "stopped";
+                    PersistServicesState();
+                    RecordEvent("service_wake_failed", svc.ModuleId, "Timed out waiting for health endpoint (script_exit=" + scriptExit + ")", null);
+                    throw new LeaseConflictException(503, "service_start_failed",
+                        "Module " + svc.ModuleId + " failed to become healthy within " + svc.StartupTimeoutSec + "s (script_exit=" + scriptExit + ").");
+                }
+
+                sw.Stop();
+                svc.Status = "running";
+                svc.StartedUtc = DateTime.UtcNow;
+                svc.LastUsedUtc = DateTime.UtcNow;
+                svc.WakeCount++;
+                svc.EvictionReason = "";
+                PersistServicesState();
+                RecordEvent("service_ready", svc.ModuleId, "Ready on " + svc.EndpointUrl + " in " + sw.ElapsedMilliseconds + "ms", new Dictionary<string, object>
+                {
+                    { "endpoint_url", svc.EndpointUrl },
+                    { "startup_ms", sw.ElapsedMilliseconds }
+                });
+
+                int lc;
+                lock (_lock) { lc = CountActiveLeasesForServiceLocked(svc); }
+                return new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "module", svc.ModuleId },
+                    { "already_running", false },
+                    { "woke_on_demand", true },
+                    { "startup_ms", sw.ElapsedMilliseconds },
+                    { "endpoint_url", svc.EndpointUrl },
+                    { "service", svc.ToDict(lc, true) }
+                };
+            }
+        }
+
+        public Dictionary<string, object> StopService(string moduleId, string reason = "manual_stop", bool releaseLeases = true)
+        {
+            var svc = FindService(moduleId);
+            if (svc == null) throw new LeaseConflictException(404, "unknown_module", "Unknown module: " + moduleId);
+
+            bool isAutoEvict = (reason == "idle_ttl" || reason == "memory_pressure");
+            lock (svc.StartLock)
+            {
+                if (isAutoEvict)
+                {
+                    if (svc.ActiveRequests > 0)
+                    {
+                        return new Dictionary<string, object> { { "ok", false }, { "skipped", "active_requests" }, { "module", svc.ModuleId } };
+                    }
+                    int lcCheck;
+                    lock (_lock) { lcCheck = CountActiveLeasesForServiceLocked(svc); }
+                    if (svc.ProtectedIfActiveLease && lcCheck > 0)
+                    {
+                        return new Dictionary<string, object> { { "ok", false }, { "skipped", "protected_active_lease" }, { "module", svc.ModuleId } };
+                    }
+                }
+
+                svc.Status = "stopping";
+                if (releaseLeases)
+                {
+                    try { ReleaseLease(new Dictionary<string, object> { { "module", svc.ModuleId }, { "unload", true } }); } catch { }
+                    if (!string.Equals(svc.Folder, svc.ModuleId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        try { ReleaseLease(new Dictionary<string, object> { { "module", svc.Folder }, { "unload", true } }); } catch { }
+                    }
+                }
+
+                int exitCode = 0;
+                if (!string.IsNullOrWhiteSpace(svc.StopScript))
+                {
+                    try { exitCode = RunModuleLifecycleScript(svc, svc.StopScript, "stop", 15000); } catch { exitCode = -1; }
+                }
+
+                svc.Status = isAutoEvict ? "evicted" : "stopped";
+                svc.LastEvictedUtc = DateTime.UtcNow;
+                svc.EvictionReason = reason;
+                svc.EvictionCount++;
+                svc.StartedUtc = DateTime.MinValue;
+                PersistServicesState();
+                RecordEvent("service_evict", svc.ModuleId, "Stopped/evicted cleanly (reason=" + reason + ", exit=" + exitCode + ")", new Dictionary<string, object>
+                {
+                    { "reason", reason },
+                    { "eviction_count", svc.EvictionCount }
+                });
+
+                int lcAfter;
+                lock (_lock) { lcAfter = CountActiveLeasesForServiceLocked(svc); }
+                return new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "module", svc.ModuleId },
+                    { "reason", reason },
+                    { "service", svc.ToDict(lcAfter, false) }
+                };
+            }
+        }
+
+        public Dictionary<string, object> EvictIdleServices(int maxIdleSecOverride = -1, bool forcePressure = false)
+        {
+            List<ServiceRuntimeRecord> candidates;
+            lock (_lock)
+            {
+                candidates = new List<ServiceRuntimeRecord>(_services.Values);
+            }
+            candidates.Sort((a, b) => DateTime.Compare(a.LastUsedUtc, b.LastUsedUtc));
+
+            var evicted = new List<string>();
+            var now = DateTime.UtcNow;
+            foreach (var svc in candidates)
+            {
+                if (svc.Startup != "on_demand") continue;
+                if (string.IsNullOrWhiteSpace(svc.StopScript)) continue;
+                if (svc.ActiveRequests > 0) continue;
+
+                int lc;
+                lock (_lock) { lc = CountActiveLeasesForServiceLocked(svc); }
+                if (svc.ProtectedIfActiveLease && lc > 0) continue;
+
+                bool alive = (svc.Status == "running") || (!string.IsNullOrWhiteSpace(svc.HealthPath) && CheckServiceHealth(svc, 500));
+                if (!alive) continue;
+
+                if (!forcePressure && maxIdleSecOverride < 0 && svc.IdleTtlSec <= 0) continue;
+                int effTtl = maxIdleSecOverride >= 0 ? maxIdleSecOverride : svc.IdleTtlSec;
+
+                double idleSec = svc.LastUsedUtc > DateTime.MinValue ? (now - svc.LastUsedUtc).TotalSeconds : 0.0;
+                if (forcePressure || idleSec >= effTtl)
+                {
+                    var res = StopService(svc.ModuleId, forcePressure ? "memory_pressure" : "idle_ttl", true);
+                    if (JsonUtil.GetBool(res, "ok", false))
+                    {
+                        evicted.Add(svc.ModuleId);
+                    }
+                }
+            }
+
+            return new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "evicted_modules", evicted },
+                { "count", evicted.Count }
+            };
+        }
+
+        public Dictionary<string, object> EnsureEssentialServices()
+        {
+            LoadModuleCatalog(true);
+            List<ServiceRuntimeRecord> snapshot;
+            lock (_lock)
+            {
+                snapshot = new List<ServiceRuntimeRecord>();
+                foreach (var id in _moduleOrder)
+                {
+                    ServiceRuntimeRecord svc;
+                    if (_services.TryGetValue(id, out svc)) snapshot.Add(svc);
+                }
+            }
+
+            var started = new List<Dictionary<string, object>>();
+            foreach (var svc in snapshot)
+            {
+                if (svc.Startup == "essential" && !string.IsNullOrWhiteSpace(svc.StartScript))
+                {
+                    started.Add(EnsureServiceStarted(svc.ModuleId, null));
+                }
+            }
+            return new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "essential_services", started }
+            };
+        }
+
+        private void OnReaperTick(object state)
+        {
+            if (Interlocked.CompareExchange(ref _reaperBusy, 1, 0) != 0) return;
+            try
+            {
+                lock (_lock)
+                {
+                    PruneDeadOrExpiredLocked();
+                }
+                EvictIdleServices(-1, false);
+            }
+            catch (Exception ex)
+            {
+                Log("Reaper error: " + ex.Message);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _reaperBusy, 0);
+            }
+        }
+
+        private void HandleModuleProxy(HttpListenerContext ctx, string moduleId, string subPath)
+        {
+            var req = ctx.Request;
+            var resp = ctx.Response;
+            var svc = FindService(moduleId);
+            if (svc == null)
+            {
+                byte[] nb = Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"Unknown module: " + moduleId + "\"}");
+                resp.StatusCode = 404;
+                resp.ContentType = "application/json; charset=utf-8";
+                resp.ContentLength64 = nb.Length;
+                resp.OutputStream.Write(nb, 0, nb.Length);
+                resp.Close();
+                return;
+            }
+            if (svc.DefaultPort <= 0 && string.IsNullOrWhiteSpace(svc.PortFile))
+            {
+                byte[] nb = Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"Module " + svc.ModuleId + " is a task/MCP worker with no HTTP port\"}");
+                resp.StatusCode = 400;
+                resp.ContentType = "application/json; charset=utf-8";
+                resp.ContentLength64 = nb.Length;
+                resp.OutputStream.Write(nb, 0, nb.Length);
+                resp.Close();
+                return;
+            }
+
+            Interlocked.Increment(ref svc.ActiveRequests);
+            svc.LastUsedUtc = DateTime.UtcNow;
+            try
+            {
+                EnsureServiceStarted(svc.ModuleId, null);
+                int port = svc.ResolveLivePort(_jarvisRoot);
+                if (port <= 0) port = svc.DefaultPort;
+                string normalizedSub = string.IsNullOrEmpty(subPath) ? "/" : (subPath.StartsWith("/") ? subPath : "/" + subPath);
+                string query = (req.Url != null) ? req.Url.Query : "";
+                string targetUrl = "http://" + svc.Host + ":" + port + normalizedSub + query;
+
+                var up = (HttpWebRequest)WebRequest.Create(targetUrl);
+                up.Method = req.HttpMethod;
+                up.Proxy = null;
+                up.AllowAutoRedirect = false;
+                up.Timeout = 180000;
+                up.ReadWriteTimeout = 180000;
+                if (!string.IsNullOrEmpty(req.ContentType)) up.ContentType = req.ContentType;
+                foreach (string hKey in req.Headers.AllKeys)
+                {
+                    if (string.IsNullOrEmpty(hKey)) continue;
+                    string hl = hKey.ToLowerInvariant();
+                    if (hl == "authorization" || hl == "accept" || hl.StartsWith("x-"))
+                    {
+                        try { up.Headers[hKey] = req.Headers[hKey]; } catch { }
+                    }
+                }
+                up.Headers["X-Jarvis-Core-Proxied"] = "1";
+
+                if (req.HasEntityBody)
+                {
+                    using (var ms = new MemoryStream())
+                    {
+                        req.InputStream.CopyTo(ms);
+                        byte[] reqBytes = ms.ToArray();
+                        up.ContentLength = reqBytes.Length;
+                        using (var us = up.GetRequestStream()) us.Write(reqBytes, 0, reqBytes.Length);
+                    }
+                }
+                else if (up.Method == "POST" || up.Method == "PUT" || up.Method == "PATCH")
+                {
+                    up.ContentLength = 0;
+                }
+
+                HttpWebResponse upResp = null;
+                try
+                {
+                    upResp = (HttpWebResponse)up.GetResponse();
+                }
+                catch (WebException wex)
+                {
+                    upResp = wex.Response as HttpWebResponse;
+                    if (upResp == null) throw;
+                }
+
+                using (upResp)
+                {
+                    resp.StatusCode = (int)upResp.StatusCode;
+                    if (!string.IsNullOrEmpty(upResp.ContentType)) resp.ContentType = upResp.ContentType;
+                    foreach (string rk in upResp.Headers.AllKeys)
+                    {
+                        if (rk != null && rk.StartsWith("X-", StringComparison.OrdinalIgnoreCase))
+                        {
+                            try { resp.Headers[rk] = upResp.Headers[rk]; } catch { }
+                        }
+                    }
+                    bool isSse = (upResp.ContentType ?? "").IndexOf("event-stream", StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (upResp.ContentLength >= 0 && !isSse)
+                    {
+                        try { resp.ContentLength64 = upResp.ContentLength; } catch { }
+                    }
+                    else if (isSse)
+                    {
+                        resp.SendChunked = true;
+                    }
+                    using (var rs = upResp.GetResponseStream())
+                    {
+                        if (rs != null)
+                        {
+                            byte[] buf = new byte[8192];
+                            int n;
+                            while ((n = rs.Read(buf, 0, buf.Length)) > 0)
+                            {
+                                resp.OutputStream.Write(buf, 0, n);
+                                if (isSse) resp.OutputStream.Flush();
+                            }
+                        }
+                    }
+                    resp.Close();
+                    RecordEvent("proxy_call", svc.ModuleId, req.HttpMethod + " " + normalizedSub + " -> " + (int)upResp.StatusCode, null);
+                }
+            }
+            catch (LeaseConflictException lex)
+            {
+                try
+                {
+                    byte[] eb = Encoding.UTF8.GetBytes(JsonUtil.Serialize(new Dictionary<string, object>
+                    {
+                        { "ok", false },
+                        { "code", lex.Code },
+                        { "error", lex.Message }
+                    }));
+                    resp.StatusCode = lex.StatusCode;
+                    resp.ContentType = "application/json; charset=utf-8";
+                    resp.ContentLength64 = eb.Length;
+                    resp.OutputStream.Write(eb, 0, eb.Length);
+                    resp.Close();
+                }
+                catch { }
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    byte[] eb = Encoding.UTF8.GetBytes(JsonUtil.Serialize(new Dictionary<string, object>
+                    {
+                        { "ok", false },
+                        { "error", ex.Message }
+                    }));
+                    resp.StatusCode = 502;
+                    resp.ContentType = "application/json; charset=utf-8";
+                    resp.ContentLength64 = eb.Length;
+                    resp.OutputStream.Write(eb, 0, eb.Length);
+                    resp.Close();
+                }
+                catch { }
+            }
+            finally
+            {
+                Interlocked.Decrement(ref svc.ActiveRequests);
+                svc.LastUsedUtc = DateTime.UtcNow;
+                PersistServicesState();
+            }
         }
 
         public Dictionary<string, object> GetStatus()
         {
             var hw = RefreshHardware();
             var idx = RescanModels();
+            var svcs = GetServices(true);
+            var evts = GetEvents(20);
             List<Dictionary<string, object>> leasesOut = new List<Dictionary<string, object>>();
             lock (_lock)
             {
@@ -1466,7 +3555,9 @@ namespace JarvisCore
                 { "hardware", hw },
                 { "models_count", idx["count"] },
                 { "models_domains", idx["domains"] },
-                { "active_leases", leasesOut }
+                { "active_leases", leasesOut },
+                { "services", svcs["services"] },
+                { "recent_events", evts["events"] }
             };
         }
 
@@ -1475,12 +3566,18 @@ namespace JarvisCore
             ServicePointManager.DefaultConnectionLimit = 64;
             ServicePointManager.Expect100Continue = false;
 
+            RestorePersistedStateAtBoot();
+            LoadModuleCatalog(true);
             RefreshHardware();
             RescanModels();
             PersistLeasesLocked();
+            PersistSnapshotsLocked();
+            PersistServicesState();
 
             string pidPath = Path.Combine(_stateDir, "core.pid");
             File.WriteAllText(pidPath, Process.GetCurrentProcess().Id.ToString(), new UTF8Encoding(false));
+
+            _reaperTimer = new Timer(OnReaperTick, null, 10000, 10000);
 
             var listener = new HttpListener();
             listener.Prefixes.Add(string.Format("http://127.0.0.1:{0}/", _port));
@@ -1502,6 +3599,7 @@ namespace JarvisCore
                 catch (Exception ex) { Log("Accept error: " + ex.Message); }
             }
 
+            try { if (_reaperTimer != null) _reaperTimer.Dispose(); } catch { }
             StopAllWorkers();
             try { if (File.Exists(pidPath)) File.Delete(pidPath); } catch { }
             return 0;
@@ -1515,8 +3613,21 @@ namespace JarvisCore
             object resultObj = null;
             try
             {
-                string path = (req.Url != null ? req.Url.AbsolutePath : "/").TrimEnd('/').ToLowerInvariant();
+                string rawAbsPath = (req.Url != null ? req.Url.AbsolutePath : "/");
+                string path = rawAbsPath.TrimEnd('/').ToLowerInvariant();
                 if (string.IsNullOrEmpty(path)) path = "/";
+
+                if (path.StartsWith("/modules/") || path.StartsWith("/v1/modules/"))
+                {
+                    string prefix = path.StartsWith("/v1/modules/") ? "/v1/modules/" : "/modules/";
+                    string rem = rawAbsPath.Substring(prefix.Length);
+                    int slash = rem.IndexOf('/');
+                    string modId = slash >= 0 ? rem.Substring(0, slash) : rem;
+                    string subPath = slash >= 0 ? rem.Substring(slash) : "/";
+                    HandleModuleProxy(ctx, modId, subPath);
+                    return;
+                }
+
                 string method = req.HttpMethod.ToUpperInvariant();
                 string bodyText = "";
                 if (req.HasEntityBody)
@@ -1543,9 +3654,59 @@ namespace JarvisCore
                 {
                     resultObj = GetStatus();
                 }
+                else if (method == "GET" && path == "/v1/services")
+                {
+                    resultObj = GetServices(true);
+                }
+                else if (method == "GET" && path == "/v1/events")
+                {
+                    int lim = 60;
+                    if (req.QueryString != null && !string.IsNullOrEmpty(req.QueryString["limit"]))
+                        int.TryParse(req.QueryString["limit"], out lim);
+                    resultObj = GetEvents(lim);
+                }
+                else if (method == "POST" && path == "/v1/services/ensure-essential")
+                {
+                    resultObj = EnsureEssentialServices();
+                }
+                else if (method == "POST" && path == "/v1/services/evict-idle")
+                {
+                    int maxIdle = body.ContainsKey("max_idle_sec") ? JsonUtil.GetInt(body, "max_idle_sec", -1) : -1;
+                    bool pressure = JsonUtil.GetBool(body, "force_pressure", false);
+                    resultObj = EvictIdleServices(maxIdle, pressure);
+                }
+                else if (method == "POST" && path == "/v1/services/ensure")
+                {
+                    resultObj = EnsureServiceStarted(JsonUtil.GetStr(body, "module"), body);
+                }
+                else if (method == "POST" && path.StartsWith("/v1/services/") && path.EndsWith("/ensure"))
+                {
+                    string mod = rawAbsPath.Substring("/v1/services/".Length);
+                    mod = mod.Substring(0, mod.Length - "/ensure".Length).Trim('/');
+                    resultObj = EnsureServiceStarted(mod, body);
+                }
+                else if (method == "POST" && path.StartsWith("/v1/services/") && path.EndsWith("/touch"))
+                {
+                    string mod = rawAbsPath.Substring("/v1/services/".Length);
+                    mod = mod.Substring(0, mod.Length - "/touch".Length).Trim('/');
+                    resultObj = TouchService(mod);
+                }
+                else if (method == "POST" && path.StartsWith("/v1/services/") && (path.EndsWith("/stop") || path.EndsWith("/release")))
+                {
+                    string mod = rawAbsPath.Substring("/v1/services/".Length);
+                    int cut = mod.LastIndexOf('/');
+                    if (cut > 0) mod = mod.Substring(0, cut).Trim('/');
+                    string reason = JsonUtil.GetStr(body, "reason", "manual_stop");
+                    bool relLeases = !body.ContainsKey("release_leases") || JsonUtil.GetBool(body, "release_leases", true);
+                    resultObj = StopService(mod, reason, relLeases);
+                }
                 else if (method == "GET" && path == "/v1/system/hardware")
                 {
                     resultObj = RefreshHardware();
+                }
+                else if (method == "GET" && path == "/v1/toolchain")
+                {
+                    resultObj = GetToolchain();
                 }
                 else if (method == "GET" && path == "/v1/models")
                 {
@@ -1574,9 +3735,21 @@ namespace JarvisCore
                 {
                     resultObj = Heartbeat(body);
                 }
+                else if (method == "POST" && path == "/v1/runtime/report")
+                {
+                    resultObj = ReportUsage(body);
+                }
                 else if (method == "POST" && path == "/v1/runtime/release")
                 {
                     resultObj = ReleaseLease(body);
+                }
+                else if (method == "GET" && path == "/v1/runtime/snapshots")
+                {
+                    resultObj = GetSnapshots();
+                }
+                else if (method == "POST" && path == "/v1/runtime/restore")
+                {
+                    resultObj = RestoreSnapshot(body);
                 }
                 else if (method == "POST" && path == "/v1/runtime/stop-all")
                 {
@@ -1592,12 +3765,17 @@ namespace JarvisCore
             {
                 status = lex.StatusCode;
                 Log("HTTP conflict (" + lex.Code + "): " + lex.Message);
-                resultObj = new Dictionary<string, object>
+                var errDict = new Dictionary<string, object>
                 {
                     { "ok", false },
                     { "code", lex.Code },
                     { "error", lex.Message }
                 };
+                if (lex.ExtraData != null)
+                {
+                    foreach (var kv in lex.ExtraData) errDict[kv.Key] = kv.Value;
+                }
+                resultObj = errDict;
             }
             catch (Exception ex)
             {
@@ -1709,6 +3887,7 @@ namespace JarvisCore
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = method;
             req.Timeout = timeoutMs;
+            req.ReadWriteTimeout = timeoutMs;
             req.Proxy = null;
             if (!string.IsNullOrEmpty(jsonBody))
             {
@@ -1717,11 +3896,261 @@ namespace JarvisCore
                 req.ContentLength = b.Length;
                 using (var s = req.GetRequestStream()) s.Write(b, 0, b.Length);
             }
-            using (var resp = (HttpWebResponse)req.GetResponse())
-            using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+            else if (method == "POST" || method == "PUT" || method == "PATCH")
             {
-                return sr.ReadToEnd();
+                req.ContentLength = 0;
             }
+            try
+            {
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                {
+                    return sr.ReadToEnd();
+                }
+            }
+            catch (WebException wex)
+            {
+                if (wex.Response != null)
+                {
+                    using (var er = wex.Response)
+                    using (var sr = new StreamReader(er.GetResponseStream(), Encoding.UTF8))
+                    {
+                        return sr.ReadToEnd();
+                    }
+                }
+                throw;
+            }
+        }
+
+        private static bool EnsureCoreDaemonRunning(int port, string coreRoot, string jarvisRoot)
+        {
+            string healthUrl = string.Format("http://127.0.0.1:{0}/health", port);
+            try
+            {
+                string h = HttpCall(healthUrl, "GET", null, 1200);
+                if (!string.IsNullOrWhiteSpace(h)) return true;
+            }
+            catch { }
+
+            string exeSelf = Process.GetCurrentProcess().MainModule.FileName;
+            string serveArgs = string.Format("serve --port {0} --core-root \"{1}\" --jarvis-root \"{2}\"", port, coreRoot, jarvisRoot);
+            if (!StartDetachedProcess(exeSelf, serveArgs, coreRoot))
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = exeSelf,
+                    Arguments = serveArgs,
+                    WorkingDirectory = coreRoot,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                Process.Start(psi);
+            }
+
+            for (int i = 0; i < 30; i++)
+            {
+                try
+                {
+                    string h = HttpCall(healthUrl, "GET", null, 1000);
+                    if (!string.IsNullOrWhiteSpace(h)) return true;
+                }
+                catch { }
+                Thread.Sleep(500);
+            }
+            return false;
+        }
+
+        private static Dictionary<string, object> McpToolDef(string name, string desc, Dictionary<string, object> props, string[] req)
+        {
+            var schema = new Dictionary<string, object>
+            {
+                { "type", "object" },
+                { "properties", props ?? new Dictionary<string, object>() }
+            };
+            if (req != null && req.Length > 0) schema["required"] = req;
+            return new Dictionary<string, object>
+            {
+                { "name", name },
+                { "description", desc },
+                { "inputSchema", schema }
+            };
+        }
+
+        private static int RunCoreMcpStdio(int port, string coreRoot, string jarvisRoot)
+        {
+            Console.InputEncoding = Encoding.UTF8;
+            Console.OutputEncoding = new UTF8Encoding(false);
+            string baseUrl = "http://127.0.0.1:" + port;
+
+            var tools = new object[]
+            {
+                McpToolDef("core_status", "Inspect Jarvis Core status: live hardware RAM/VRAM, active model leases, supervised modules, and recent lifecycle events.", new Dictionary<string, object>(), null),
+                McpToolDef("list_modules", "List all modules registered in modules/modules.json with runtime state, endpoint URL, workspace directory, idle TTL countdown, wake/eviction counters.", new Dictionary<string, object>(), null),
+                McpToolDef("ensure_module", "Lazily wake an on-demand or essential module via Jarvis Core if stopped, returning its live endpoint URL and status.", new Dictionary<string, object>
+                {
+                    { "module", new Dictionary<string, object> { { "type", "string" }, { "description", "Module id (e.g. cloud-router, audio-engine, agentic-dev-kit)." } } }
+                }, new[] { "module" }),
+                McpToolDef("stop_module", "Gracefully stop/evict a module and release any matching Core runtime leases.", new Dictionary<string, object>
+                {
+                    { "module", new Dictionary<string, object> { { "type", "string" }, { "description", "Module id to stop." } } },
+                    { "reason", new Dictionary<string, object> { { "type", "string" }, { "description", "Optional stop reason (default manual_stop)." } } }
+                }, new[] { "module" }),
+                McpToolDef("evict_idle_modules", "Trigger Core's idle eviction sweep immediately for on-demand modules.", new Dictionary<string, object>
+                {
+                    { "max_idle_sec", new Dictionary<string, object> { { "type", "integer" }, { "description", "Optional idle age threshold override in seconds (0 = evict any unblocked idle on-demand module)." } } },
+                    { "force_pressure", new Dictionary<string, object> { { "type", "boolean" }, { "description", "Evict eligible idle on-demand modules immediately regardless of TTL." } } }
+                }, null),
+                McpToolDef("list_events", "Inspect Core's central ledger of module wakes, evictions, lease allocations, expirations, and proxied calls.", new Dictionary<string, object>
+                {
+                    { "limit", new Dictionary<string, object> { { "type", "integer" }, { "description", "Maximum events to return (default 40)." } } }
+                }, null),
+                McpToolDef("call_module_http", "Invoke any HTTP endpoint on a module through Core (/modules/<module><path>). Automatically wakes the module if asleep and refreshes its idle timer.", new Dictionary<string, object>
+                {
+                    { "module", new Dictionary<string, object> { { "type", "string" }, { "description", "Target module id (e.g. cloud-router, audio-engine)." } } },
+                    { "method", new Dictionary<string, object> { { "type", "string" }, { "description", "HTTP method (GET, POST, etc., default GET)." } } },
+                    { "path", new Dictionary<string, object> { { "type", "string" }, { "description", "Relative path on module (e.g. /api/v1/health or /v1/models)." } } },
+                    { "body", new Dictionary<string, object> { { "type", "object" }, { "description", "Optional JSON request body." } } }
+                }, new[] { "module" }),
+                McpToolDef("list_models", "List all locally discovered models per module domain and directory.", new Dictionary<string, object>(), null),
+                McpToolDef("release_runtime", "Release local GPU/RAM runtime leases held by a module or lease_id.", new Dictionary<string, object>
+                {
+                    { "module", new Dictionary<string, object> { { "type", "string" }, { "description", "Module id whose leases to release." } } },
+                    { "lease_id", new Dictionary<string, object> { { "type", "string" }, { "description", "Specific lease ID to release." } } }
+                }, null)
+            };
+
+            string line;
+            while ((line = Console.In.ReadLine()) != null)
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                Dictionary<string, object> req;
+                try { req = JsonUtil.ParseObject(line); }
+                catch { continue; }
+                bool hasId = req.ContainsKey("id");
+                object id = hasId ? req["id"] : null;
+                string method = JsonUtil.GetStr(req, "method");
+                var prm = req.ContainsKey("params") ? req["params"] as Dictionary<string, object> : new Dictionary<string, object>();
+                if (prm == null) prm = new Dictionary<string, object>();
+
+                try
+                {
+                    object result = null;
+                    if (method == "initialize")
+                    {
+                        result = new Dictionary<string, object>
+                        {
+                            { "protocolVersion", "2024-11-05" },
+                            { "capabilities", new Dictionary<string, object> { { "tools", new Dictionary<string, object>() } } },
+                            { "serverInfo", new Dictionary<string, object> { { "name", "jarvis-core-supervisor" }, { "version", "2.0.0" } } }
+                        };
+                    }
+                    else if (method == "notifications/initialized" || !hasId)
+                    {
+                        continue;
+                    }
+                    else if (method == "ping")
+                    {
+                        result = new Dictionary<string, object>();
+                    }
+                    else if (method == "tools/list")
+                    {
+                        result = new Dictionary<string, object> { { "tools", tools } };
+                    }
+                    else if (method == "tools/call")
+                    {
+                        EnsureCoreDaemonRunning(port, coreRoot, jarvisRoot);
+                        string tName = JsonUtil.GetStr(prm, "name");
+                        var tArgs = prm.ContainsKey("arguments") ? prm["arguments"] as Dictionary<string, object> : new Dictionary<string, object>();
+                        if (tArgs == null) tArgs = new Dictionary<string, object>();
+                        string rawText;
+                        bool isErr = false;
+
+                        if (tName == "core_status")
+                            rawText = HttpCall(baseUrl + "/v1/status", "GET", null, 8000);
+                        else if (tName == "list_modules")
+                            rawText = HttpCall(baseUrl + "/v1/services", "GET", null, 8000);
+                        else if (tName == "ensure_module")
+                        {
+                            string m = Uri.EscapeDataString(JsonUtil.GetStr(tArgs, "module"));
+                            rawText = HttpCall(baseUrl + "/v1/services/" + m + "/ensure", "POST", "{}", 65000);
+                        }
+                        else if (tName == "stop_module")
+                        {
+                            string m = Uri.EscapeDataString(JsonUtil.GetStr(tArgs, "module"));
+                            string reason = JsonUtil.GetStr(tArgs, "reason", "manual_stop");
+                            rawText = HttpCall(baseUrl + "/v1/services/" + m + "/stop", "POST", JsonUtil.Serialize(new Dictionary<string, object> { { "reason", reason } }), 25000);
+                        }
+                        else if (tName == "evict_idle_modules")
+                        {
+                            rawText = HttpCall(baseUrl + "/v1/services/evict-idle", "POST", JsonUtil.Serialize(tArgs), 30000);
+                        }
+                        else if (tName == "list_events")
+                        {
+                            int lim = JsonUtil.GetInt(tArgs, "limit", 40);
+                            rawText = HttpCall(baseUrl + "/v1/events?limit=" + lim, "GET", null, 5000);
+                        }
+                        else if (tName == "call_module_http")
+                        {
+                            string mod = Uri.EscapeDataString(JsonUtil.GetStr(tArgs, "module"));
+                            string httpMethod = JsonUtil.GetStr(tArgs, "method", "GET").ToUpperInvariant();
+                            string sub = JsonUtil.GetStr(tArgs, "path", "/");
+                            if (!sub.StartsWith("/")) sub = "/" + sub;
+                            string bodyJson = null;
+                            if (tArgs.ContainsKey("body") && tArgs["body"] != null)
+                                bodyJson = JsonUtil.Serialize(tArgs["body"]);
+                            rawText = HttpCall(baseUrl + "/modules/" + mod + sub, httpMethod, bodyJson, 120000);
+                        }
+                        else if (tName == "list_models")
+                            rawText = HttpCall(baseUrl + "/v1/models", "GET", null, 8000);
+                        else if (tName == "release_runtime")
+                            rawText = HttpCall(baseUrl + "/v1/runtime/release", "POST", JsonUtil.Serialize(tArgs), 15000);
+                        else
+                        {
+                            rawText = "{\"ok\":false,\"error\":\"Unknown Core MCP tool: " + tName + "\"}";
+                            isErr = true;
+                        }
+
+                        result = new Dictionary<string, object>
+                        {
+                            { "content", new object[] { new Dictionary<string, object> { { "type", "text" }, { "text", rawText } } } },
+                            { "isError", isErr }
+                        };
+                    }
+                    else
+                    {
+                        Console.Out.WriteLine(JsonUtil.Serialize(new Dictionary<string, object>
+                        {
+                            { "jsonrpc", "2.0" },
+                            { "id", id },
+                            { "error", new Dictionary<string, object> { { "code", -32601 }, { "message", "Method not found: " + method } } }
+                        }));
+                        Console.Out.Flush();
+                        continue;
+                    }
+
+                    Console.Out.WriteLine(JsonUtil.Serialize(new Dictionary<string, object>
+                    {
+                        { "jsonrpc", "2.0" },
+                        { "id", id },
+                        { "result", result }
+                    }));
+                    Console.Out.Flush();
+                }
+                catch (Exception ex)
+                {
+                    if (hasId)
+                    {
+                        Console.Out.WriteLine(JsonUtil.Serialize(new Dictionary<string, object>
+                        {
+                            { "jsonrpc", "2.0" },
+                            { "id", id },
+                            { "error", new Dictionary<string, object> { { "code", -32000 }, { "message", ex.Message } } }
+                        }));
+                        Console.Out.Flush();
+                    }
+                }
+            }
+            return 0;
         }
 
         public static int Main(string[] args)
@@ -1734,10 +4163,24 @@ namespace JarvisCore
             for (int i = 1; i < args.Length; i++)
             {
                 if (args[i] == "--port" && i + 1 < args.Length) int.TryParse(args[++i], out port);
-                else if (args[i] == "--jarvis-root" && i + 1 < args.Length) jarvisRoot = Path.GetFullPath(args[++i]);
-                else if (args[i] == "--core-root" && i + 1 < args.Length) coreRoot = Path.GetFullPath(args[++i]);
+                else if (args[i] == "--jarvis-root" && i + 1 < args.Length)
+                {
+                    string cand = Path.GetFullPath(args[++i]);
+                    if (Directory.Exists(cand) &&
+                        (Directory.Exists(Path.Combine(cand, "modules")) ||
+                         Directory.Exists(Path.Combine(cand, "models")) ||
+                         Directory.Exists(Path.Combine(cand, "core"))))
+                    {
+                        jarvisRoot = cand;
+                    }
+                }
+                else if (args[i] == "--core-root" && i + 1 < args.Length)
+                {
+                    string cand = Path.GetFullPath(args[++i]);
+                    if (Directory.Exists(cand)) coreRoot = cand;
+                }
             }
-            if (string.IsNullOrWhiteSpace(jarvisRoot))
+            if (string.IsNullOrWhiteSpace(jarvisRoot) || !Directory.Exists(jarvisRoot))
             {
                 jarvisRoot = Directory.GetParent(coreRoot).FullName;
             }
@@ -1846,7 +4289,12 @@ namespace JarvisCore
                 return 0;
             }
 
-            Console.Error.WriteLine("Usage: jarvis-core.exe <serve|ensure|probe|scan|status|stop> [--port 11440]");
+            if (cmd == "mcp")
+            {
+                return RunCoreMcpStdio(port, coreRoot, jarvisRoot);
+            }
+
+            Console.Error.WriteLine("Usage: jarvis-core.exe <serve|ensure|probe|scan|status|stop|mcp> [--port 11440]");
             return 1;
         }
     }

@@ -100,9 +100,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -UseSsh 
 | Command | Action |
 |---|---|
 | `.\SETUP.bat` | Full base + module clone + Core + module dependencies & workspace bootstrap |
-| `.\START.bat` | Starts `jarvis-core` (`:11440`) and Audio Engine HTTP/WS server (`:11460`) |
-| `.\CHECK.bat` | Runs Core status + Portable Kit 7-point check + Audio Engine diagnostics |
-| `.\STOP.bat` | Cleanly stops Portable Kit (`11435`/`11436`), Audio Engine (`11460`), leases & Core (`11440`) |
-| `modules\Portable_Agentic-dev-kit\MCP_SERVER.bat` | Stdio MCP endpoint for autonomous coding tasks |
-| `modules\audio-engine\MCP_SERVER.bat` | Stdio MCP endpoint for voice, cloning, calls, meetings & music/SFX |
+| `.\START.bat` | Starts `jarvis-core` (`:11440`) and essential services (`cloud-router`); keeps heavy modules (`audio-engine`) asleep on demand |
+| `.\CHECK.bat` | Runs Core status + Portable Kit 7-point check + Cloud Router + Audio Engine diagnostics |
+| `.\STOP.bat` | Cleanly stops all Core-supervised services, leases, Portable Kit (`11435`/`11436`), Cloud Router, Audio Engine (`11460`) & Core (`11440`) |
+| `core\MCP_SERVER.bat` | Central Core Supervisor MCP (`core_status`, `list_modules`, `ensure_module`, `stop_module`, `evict_idle_modules`, `list_events`, `call_module_http`) |
+| `modules\cloud-router\MCP_SERVER.bat` | Dual-engine Cloud LLM Router MCP (`router_status`, `route_chat`, `route_coding`, `route_fusion`, `freellmapi_mcp`) |
+| `modules\Portable_Agentic-dev-kit\MCP_SERVER.bat` | Stdio MCP endpoint for autonomous local or cloud coding tasks (`run_agent_task` supports `backend=local\|cloud\|auto`) |
+| `modules\audio-engine\MCP_SERVER.bat` | Stdio MCP endpoint for voice, cloning, calls, meetings & music/SFX (auto-wakes via Core if asleep) |
 | `modules\audio-engine\PTT_CHAT.bat` | Interactive Push-to-Talk mic chat backed by local Core Ollama LLM |
+
+### Core On-Demand Module Supervision & Idle Eviction
+- Heavy modules marked `"startup": "on_demand"` in `modules/modules.json` stay **stopped (0 RAM / 0 VRAM)** until requested via Core:
+  - `POST /v1/services/<module>/ensure` wakes a module on demand under a per-module startup lock and RAM check.
+  - `ANY /modules/<module>/<path>` transparently wakes `<module>`, forwards HTTP/SSE traffic, tracks `active_requests`, and refreshes `last_used_utc`.
+  - Core's 10-second background reaper automatically expires stale runtime leases (`unload` / `keep_alive=0`) and safely evicts idle `on_demand` workers once `idle_ttl_sec` elapses (`GET /v1/services`, `GET /v1/events`).

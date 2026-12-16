@@ -98,6 +98,14 @@ Write-Host "`n[5/6] Syncing Core runtime & ensuring jarvis-core daemon..." -Fore
 if ($LASTEXITCODE -ne 0) { throw "Core runtime sync failed." }
 & $CoreStartBat | Out-Null
 
+# 5b. Run Cloud Router Module setup (Built-in Cloud Router + FreeLLMAPI gateway)
+Write-Host "`n[5b/6] Running Cloud Router Module setup..." -ForegroundColor Yellow
+$crSetup = Join-Path $ModulesDir "cloud-router\scripts\setup.ps1"
+if (Test-Path $crSetup) {
+    & $crSetup
+    if ($LASTEXITCODE -ne 0) { throw "Cloud Router setup failed." }
+}
+
 # 6. Run Resonance Audio Engine internal setup (probes hardware via Core, installs .venv-speech + models)
 Write-Host "`n[6/6] Running Audio Engine setup..." -ForegroundColor Yellow
 $audioDir = Join-Path $ModulesDir "audio-engine"
