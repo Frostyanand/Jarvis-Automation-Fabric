@@ -55,7 +55,7 @@ export class Dispatcher {
 
   timeoutFor(cap: Capability): number {
     const a = cap.async;
-    if (a && a.mode !== "sync" && a.mode !== "poll" && a.timeout_s) return a.timeout_s * 1000;
+    if (a && a.mode !== "poll" && a.timeout_s) return a.timeout_s * 1000;
     return this.opts.syncTimeoutMs ?? 120_000;
   }
 

@@ -26,6 +26,10 @@
      "selected_backend"
     ],
     "max_chars": 600
+   },
+   "async": {
+    "mode": "sync",
+    "timeout_s": 180
    }
   },
   {
@@ -67,7 +71,11 @@
    },
    "paths": [
     "audio_path"
-   ]
+   ],
+   "async": {
+    "mode": "sync",
+    "timeout_s": 300
+   }
   },
   {
    "id": "audio.enhance",
@@ -83,7 +91,11 @@
    },
    "paths": [
     "audio_path"
-   ]
+   ],
+   "async": {
+    "mode": "sync",
+    "timeout_s": 300
+   }
   },
   {
    "id": "audio.diarize",
@@ -100,7 +112,11 @@
    },
    "paths": [
     "audio_path"
-   ]
+   ],
+   "async": {
+    "mode": "sync",
+    "timeout_s": 600
+   }
   },
   {
    "id": "audio.music",
@@ -118,6 +134,10 @@
    ],
    "output": {
     "max_chars": 700
+   },
+   "async": {
+    "mode": "sync",
+    "timeout_s": 600
    }
   },
   {
@@ -131,6 +151,10 @@
    ],
    "output": {
     "max_chars": 700
+   },
+   "async": {
+    "mode": "sync",
+    "timeout_s": 300
    }
   },
   {
@@ -183,6 +207,10 @@
    ],
    "output": {
     "max_chars": 700
+   },
+   "async": {
+    "mode": "sync",
+    "timeout_s": 180
    }
   },
   {

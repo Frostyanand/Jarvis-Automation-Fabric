@@ -25,7 +25,7 @@ export interface Domain {
 }
 
 export type AsyncSpec =
-  | { mode: "sync" }
+  | { mode: "sync"; timeout_s?: number }
   | { mode: "background"; timeout_s?: number }
   | {
       mode: "poll";
