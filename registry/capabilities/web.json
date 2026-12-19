@@ -1,0 +1,37 @@
+{
+ "domain": "web",
+ "module": "research-engine",
+ "capabilities": [
+  {
+   "id": "web.lookup",
+   "tool": null,
+   "summary": "Quick live lookup with cited answer (20-60 s)",
+   "permission": "safe",
+   "transport": {
+    "kind": "native",
+    "handler": "research"
+   },
+   "use_when": "anything that may have changed since training: versions, prices, office holders, news, results",
+   "output": {
+    "untrusted": true
+   }
+  },
+  {
+   "id": "web.research",
+   "tool": null,
+   "summary": "Deep multi-source research with an editable plan and a verified, cited report",
+   "permission": "safe",
+   "transport": {
+    "kind": "native",
+    "handler": "research"
+   },
+   "use_when": "comparisons, reports, multi-part or in-depth questions",
+   "output": {
+    "untrusted": true
+   },
+   "async": {
+    "mode": "background"
+   }
+  }
+ ]
+}

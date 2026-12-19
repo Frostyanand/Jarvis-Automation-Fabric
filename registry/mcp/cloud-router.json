@@ -1,0 +1,302 @@
+{
+ "module": "cloud-router",
+ "generated_by": "app/scripts/registry-snapshot.mjs (tools/list of the module's own MCP server)",
+ "tools": [
+  {
+   "name": "router_status",
+   "description": "Check live connectivity, ports, active models, and health of BOTH the Built-in Cloud Router and the FreeLLMAPI gateway.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {}
+   }
+  },
+  {
+   "name": "route_list_endpoints",
+   "description": "List all Built-in Cloud Router endpoints (/route/<slug>) and FreeLLMAPI available models.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {}
+   }
+  },
+  {
+   "name": "route_chat",
+   "description": "Route a general chat or multimodal LLM request via Built-in Cloud Router, FreeLLMAPI, or auto failover.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "prompt": {
+      "type": "string",
+      "description": "User prompt text (alternative to messages)."
+     },
+     "system": {
+      "type": "string",
+      "description": "Optional system prompt."
+     },
+     "messages": {
+      "type": "array",
+      "description": "OpenAI-format messages array."
+     },
+     "attachments": {
+      "type": "array",
+      "description": "Optional attachments [{type:'image'|'document'|'audio'|'video', data, mime_type, url, filename}]."
+     },
+     "complexity": {
+      "type": "string",
+      "description": "Optional task complexity: low | medium | high | xhigh."
+     },
+     "preferred_model": {
+      "type": "string",
+      "description": "Optional preferred model ID or Model Club name."
+     },
+     "router": {
+      "type": "string",
+      "description": "Which router engine to use: 'builtin' (default) | 'freellmapi' | 'auto' (tries builtin then fails over to freellmapi)."
+     }
+    }
+   }
+  },
+  {
+   "name": "route_coding",
+   "description": "Route a software engineering / code generation / debugging request via Built-in Coding list, FreeLLMAPI, or auto failover.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "prompt": {
+      "type": "string",
+      "description": "User prompt text (alternative to messages)."
+     },
+     "system": {
+      "type": "string",
+      "description": "Optional system prompt."
+     },
+     "messages": {
+      "type": "array",
+      "description": "OpenAI-format messages array."
+     },
+     "attachments": {
+      "type": "array",
+      "description": "Optional attachments [{type:'image'|'document'|'audio'|'video', data, mime_type, url, filename}]."
+     },
+     "complexity": {
+      "type": "string",
+      "description": "Optional task complexity: low | medium | high | xhigh."
+     },
+     "preferred_model": {
+      "type": "string",
+      "description": "Optional preferred model ID or Model Club name."
+     },
+     "router": {
+      "type": "string",
+      "description": "Which router engine to use: 'builtin' (default) | 'freellmapi' | 'auto' (tries builtin then fails over to freellmapi)."
+     }
+    }
+   }
+  },
+  {
+   "name": "route_fusion",
+   "description": "Fan out a prompt to k (2-5) distinct models in parallel and synthesize one higher-confidence answer.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "prompt": {
+      "type": "string",
+      "description": "User prompt text (alternative to messages)."
+     },
+     "system": {
+      "type": "string",
+      "description": "Optional system prompt."
+     },
+     "messages": {
+      "type": "array",
+      "description": "OpenAI-format messages array."
+     },
+     "attachments": {
+      "type": "array",
+      "description": "Optional attachments [{type:'image'|'document'|'audio'|'video', data, mime_type, url, filename}]."
+     },
+     "complexity": {
+      "type": "string",
+      "description": "Optional task complexity: low | medium | high | xhigh."
+     },
+     "preferred_model": {
+      "type": "string",
+      "description": "Optional preferred model ID or Model Club name."
+     },
+     "router": {
+      "type": "string",
+      "description": "Which router engine to use: 'builtin' (default) | 'freellmapi' | 'auto' (tries builtin then fails over to freellmapi)."
+     },
+     "k": {
+      "type": "integer",
+      "description": "Panel size 2..5 (default 3)."
+     }
+    }
+   }
+  },
+  {
+   "name": "route_embeddings",
+   "description": "Generate embedding vectors using Built-in Embeddings list or FreeLLMAPI /v1/embeddings.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "input": {
+      "type": "string",
+      "description": "Text or JSON array of strings to embed."
+     },
+     "preferred_model": {
+      "type": "string",
+      "description": "Optional embedding model ID."
+     },
+     "router": {
+      "type": "string",
+      "description": "builtin (default) | freellmapi | auto"
+     }
+    },
+    "required": [
+     "input"
+    ]
+   }
+  },
+  {
+   "name": "route_rerank",
+   "description": "Rerank candidate documents against a query using Built-in Rerank list or FreeLLMAPI /v1/rerank.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "Search query."
+     },
+     "documents": {
+      "type": "array",
+      "description": "Array of document strings to score."
+     },
+     "top_n": {
+      "type": "integer",
+      "description": "Optional number of top results to return."
+     },
+     "preferred_model": {
+      "type": "string",
+      "description": "Optional rerank model ID."
+     },
+     "router": {
+      "type": "string",
+      "description": "builtin (default) | freellmapi | auto"
+     }
+    },
+    "required": [
+     "query",
+     "documents"
+    ]
+   }
+  },
+  {
+   "name": "route_audio",
+   "description": "Route audio TTS ('tts') or transcription ('transcription') across Built-in Audio tiers or FreeLLMAPI.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "task": {
+      "type": "string",
+      "description": "tts or transcription."
+     },
+     "input": {
+      "type": "string",
+      "description": "Text to speak (tts)."
+     },
+     "voice": {
+      "type": "string",
+      "description": "Voice name (tts)."
+     },
+     "output_path": {
+      "type": "string",
+      "description": "Optional file path for synthesized audio."
+     },
+     "audio_path": {
+      "type": "string",
+      "description": "Local audio path for transcription."
+     },
+     "audio_base64": {
+      "type": "string",
+      "description": "Base64 audio for transcription."
+     },
+     "preferred_model": {
+      "type": "string",
+      "description": "Optional audio model ID."
+     },
+     "router": {
+      "type": "string",
+      "description": "builtin (default) | freellmapi | auto"
+     }
+    },
+    "required": [
+     "task"
+    ]
+   }
+  },
+  {
+   "name": "route_invoke",
+   "description": "Invoke any custom or built-in routing list slug by name (with optional router engine selector).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "prompt": {
+      "type": "string",
+      "description": "User prompt text (alternative to messages)."
+     },
+     "system": {
+      "type": "string",
+      "description": "Optional system prompt."
+     },
+     "messages": {
+      "type": "array",
+      "description": "OpenAI-format messages array."
+     },
+     "attachments": {
+      "type": "array",
+      "description": "Optional attachments [{type:'image'|'document'|'audio'|'video', data, mime_type, url, filename}]."
+     },
+     "complexity": {
+      "type": "string",
+      "description": "Optional task complexity: low | medium | high | xhigh."
+     },
+     "preferred_model": {
+      "type": "string",
+      "description": "Optional preferred model ID or Model Club name."
+     },
+     "router": {
+      "type": "string",
+      "description": "Which router engine to use: 'builtin' (default) | 'freellmapi' | 'auto' (tries builtin then fails over to freellmapi)."
+     },
+     "slug": {
+      "type": "string",
+      "description": "Routing list slug (chat, coding, embeddings, rerank, tts, transcription, video, fusion, or custom slug)."
+     }
+    },
+    "required": [
+     "slug"
+    ]
+   }
+  },
+  {
+   "name": "freellmapi_mcp",
+   "description": "Directly call any native MCP tool on FreeLLMAPI (ask_freellmapi, list_models, provider_health, quota_outlook, routing_info, set_routing_strategy, usage_summary). Web search and deep research live in the research-engine module (MCP: research-engine, HTTP: /modules/research-engine/v1/*), not in the router.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "tool": {
+      "type": "string",
+      "description": "FreeLLMAPI MCP tool name."
+     },
+     "arguments": {
+      "type": "object",
+      "description": "JSON arguments object for that tool."
+     }
+    },
+    "required": [
+     "tool"
+    ]
+   }
+  }
+ ]
+}

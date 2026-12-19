@@ -1,0 +1,266 @@
+{
+ "domain": "audio",
+ "module": "audio-engine",
+ "capabilities": [
+  {
+   "id": "audio.speak",
+   "tool": "studio_tts_speak",
+   "summary": "Speak text with a local voice; saves an audio file",
+   "permission": "safe",
+   "expose": [
+    "text",
+    "voice_id",
+    "emotion",
+    "rate"
+   ],
+   "use_when": "the user wants something read or said aloud, or an audio file of text",
+   "notes": [
+    "Call audio.voices to see voice ids. Keep text under ~1500 characters per call; split long text.",
+    "Report the saved file path from the result; never claim it played."
+   ],
+   "output": {
+    "pick": [
+     "audio_path",
+     "duration_s",
+     "voice_id",
+     "selected_backend"
+    ],
+    "max_chars": 600
+   }
+  },
+  {
+   "id": "audio.voices",
+   "tool": "studio_voices",
+   "summary": "List the available voices (id, language, style)",
+   "permission": "safe",
+   "output": {
+    "rows": {
+     "path": "voices",
+     "fields": [
+      "voice_id",
+      "display_name",
+      "language",
+      "kind"
+     ]
+    },
+    "max_chars": 1600
+   }
+  },
+  {
+   "id": "audio.transcribe",
+   "tool": "studio_transcribe",
+   "summary": "Transcribe speech from an audio file with local ASR",
+   "permission": "safe",
+   "expose": [
+    "audio_path",
+    "language",
+    "hotwords"
+   ],
+   "output": {
+    "untrusted": true,
+    "pick": [
+     "text",
+     "language",
+     "duration_s"
+    ],
+    "max_chars": 3000
+   },
+   "paths": [
+    "audio_path"
+   ]
+  },
+  {
+   "id": "audio.enhance",
+   "tool": "studio_audio_enhance",
+   "summary": "Clean and master an audio file (conversation, narration, dubbing, meeting, music)",
+   "permission": "safe",
+   "expose": [
+    "audio_path",
+    "profile"
+   ],
+   "output": {
+    "max_chars": 800
+   },
+   "paths": [
+    "audio_path"
+   ]
+  },
+  {
+   "id": "audio.diarize",
+   "tool": "studio_diarize",
+   "summary": "Who spoke when: multi-speaker transcript with exports",
+   "permission": "costly",
+   "expose": [
+    "audio_path",
+    "num_speakers"
+   ],
+   "output": {
+    "untrusted": true,
+    "max_chars": 2500
+   },
+   "paths": [
+    "audio_path"
+   ]
+  },
+  {
+   "id": "audio.music",
+   "tool": "studio_music_generate",
+   "summary": "Generate a music clip from a prompt (takes the whole GPU while it runs)",
+   "permission": "costly",
+   "expose": [
+    "prompt",
+    "duration_s",
+    "bpm",
+    "style"
+   ],
+   "notes": [
+    "Runs in Core exclusive mode: my own model is swapped out while it renders and restored after. Say so before asking to run it."
+   ],
+   "output": {
+    "max_chars": 700
+   }
+  },
+  {
+   "id": "audio.sfx",
+   "tool": "studio_sfx_generate",
+   "summary": "Generate a sound effect from a prompt",
+   "permission": "costly",
+   "expose": [
+    "prompt",
+    "duration_s"
+   ],
+   "output": {
+    "max_chars": 700
+   }
+  },
+  {
+   "id": "audio.dub",
+   "tool": "studio_dub_media",
+   "summary": "Dub a video or audio file into another language, keeping speakers and timing",
+   "permission": "costly",
+   "expose": [
+    "media_path",
+    "target_language"
+   ],
+   "output": {
+    "max_chars": 1200
+   },
+   "async": {
+    "mode": "background",
+    "timeout_s": 3600
+   },
+   "paths": [
+    "media_path"
+   ]
+  },
+  {
+   "id": "audio.audiobook",
+   "tool": "studio_longform_render",
+   "summary": "Render a chaptered script (# Title, [voice:NAME]) into an audiobook",
+   "permission": "costly",
+   "expose": [
+    "script_text",
+    "default_voice",
+    "export_m4b"
+   ],
+   "output": {
+    "max_chars": 1000
+   },
+   "async": {
+    "mode": "background",
+    "timeout_s": 3600
+   }
+  },
+  {
+   "id": "audio.design_voice",
+   "tool": "design_voice",
+   "summary": "Create a new voice from a text description",
+   "permission": "costly",
+   "expose": [
+    "name",
+    "description",
+    "language"
+   ],
+   "output": {
+    "max_chars": 700
+   }
+  },
+  {
+   "id": "audio.clone_voice",
+   "tool": "clone_voice",
+   "summary": "Clone a voice from a reference recording (only with the speaker's consent)",
+   "permission": "external",
+   "expose": [
+    "name",
+    "ref_audio_path",
+    "ref_text",
+    "language"
+   ],
+   "notes": [
+    "Voice cloning needs the speaker's consent. The user must confirm they own the voice or have permission."
+   ],
+   "output": {
+    "max_chars": 700
+   },
+   "paths": [
+    "ref_audio_path"
+   ]
+  },
+  {
+   "id": "audio.call_draft",
+   "tool": "studio_telephony_draft",
+   "summary": "Prepare an outbound phone call (brief, AI disclosure, do-not-call check). Does not dial",
+   "permission": "external",
+   "expose": [
+    "brief",
+    "provider"
+   ],
+   "output": {
+    "max_chars": 1500
+   }
+  },
+  {
+   "id": "audio.call_status",
+   "tool": "studio_telephony_status",
+   "summary": "Status, outcome and transcript of an outbound call",
+   "permission": "safe",
+   "expose": [
+    "call_id"
+   ],
+   "output": {
+    "untrusted": true,
+    "max_chars": 2000
+   }
+  },
+  {
+   "id": "audio.job",
+   "tool": "studio_job_status",
+   "summary": "Status of an audio job by id",
+   "permission": "safe",
+   "expose": [
+    "job_id"
+   ],
+   "output": {
+    "max_chars": 1200
+   }
+  },
+  {
+   "id": "audio.job_cancel",
+   "tool": "studio_job_cancel",
+   "summary": "Cancel an audio job",
+   "permission": "safe",
+   "expose": [
+    "job_id"
+   ]
+  },
+  {
+   "id": "audio.status",
+   "tool": "check_health",
+   "summary": "Is the audio engine up, on which device",
+   "permission": "safe",
+   "output": {
+    "max_chars": 500
+   }
+  }
+ ]
+}

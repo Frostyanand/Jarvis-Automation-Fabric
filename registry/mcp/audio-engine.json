@@ -1,0 +1,1328 @@
+{
+ "module": "audio-engine",
+ "generated_by": "app/scripts/registry-snapshot.mjs (tools/list of the module's own MCP server)",
+ "tools": [
+  {
+   "name": "generate_speech",
+   "description": "Generate speech audio from text.\n\n        Inline markup: ``[pause 800ms]`` inserts silence; ``[slow]…[/slow]``,\n        ``[fast]…[/fast]``, ``[emphasis]…[/emphasis]`` change the pace of a run\n        and ``[spell]…[/spell]`` spells it out. Tags are never spoken.\n\n        Args:\n            text: The text to synthesize into speech.\n            language: Target ISO language code or \"Auto\"; 646 languages are\n                supported. Omit it to use the saved voice language. Passing\n                \"Auto\" explicitly overrides that saved choice.\n            profile_id: ID of a saved voice profile to clone. Omit to use this\n                agent's bound voice (Settings → MCP), else the default voice.\n            instruct: Style instruction (e.g. 'whisper', 'excited', 'narrator').\n            speed: Speech speed multiplier (0.5–2.0, default 1.0).\n            steps: Diffusion steps (8=fast/draft, 16=balanced, 32=quality).\n            format: File and URL format: wav (default), ogg or opus. Both\n                ogg and opus carry Opus in Ogg; requires files/both mode and ffmpeg.\n            paragraph_gap_ms: Silence at each blank line (0–5000 ms, default 0\n                = off). Narration usually wants 600–1000.\n            trim_engine_silence: Strip the engine's own lead-in/tail silence from\n                every chunk so the gaps are exactly as long as asked.\n\n        Returns:\n            JSON with audio_id, generation_time_s, audio_duration_s and the\n            audio shaped by OMNIVOICE_MCP_OUTPUT_MODE: base64 WAV data\n            ('resources', the default), a URL plus an optional file ('files'),\n            or both ('both'). Prefer 'files' for LLM agents.",
+   "inputSchema": {
+    "properties": {
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "language": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Language"
+     },
+     "profile_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Profile Id"
+     },
+     "instruct": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Instruct"
+     },
+     "speed": {
+      "default": 1.0,
+      "title": "Speed",
+      "type": "number"
+     },
+     "steps": {
+      "default": 16,
+      "title": "Steps",
+      "type": "integer"
+     },
+     "format": {
+      "default": "wav",
+      "title": "Format",
+      "type": "string"
+     },
+     "paragraph_gap_ms": {
+      "default": 0,
+      "title": "Paragraph Gap Ms",
+      "type": "integer"
+     },
+     "trim_engine_silence": {
+      "default": false,
+      "title": "Trim Engine Silence",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "title": "generate_speechArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "list_voices",
+   "description": "List all saved voice profiles. Call this first to pick a voice.\n\n        Returns a JSON array of profiles (id, name, kind clone/design, language,\n        personality...). Pass a profile's id as ``profile_id`` to generate_speech.\n        Read-only. To search the downloadable voice gallery use\n        search_gallery_voices instead.",
+   "inputSchema": {
+    "properties": {},
+    "title": "list_voicesArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "list_personalities",
+   "description": "List voice personality presets (Narrator, Casual, News Anchor...).\n\n        Returns JSON presets with their ``instruct`` text; pass that text as the\n        ``instruct`` argument of generate_speech to change delivery style.\n        Read-only.",
+   "inputSchema": {
+    "properties": {},
+    "title": "list_personalitiesArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "list_languages",
+   "description": "List the most popular language codes (a sample of the 646 supported).\n\n        Not exhaustive: any ISO 639 code, or \"Auto\", is accepted by the\n        ``language`` arguments of generate_speech, transcribe and clone_voice.\n        Static data, no backend call.",
+   "inputSchema": {
+    "properties": {},
+    "title": "list_languagesArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "transcribe",
+   "description": "Transcribe spoken audio to text (local speech recognition).\n\n        Pass exactly one of audio_base64 or audio_path. Input is capped at\n        200 MB; the wait follows the backend's own ASR budget (it scales with\n        the audio length), so long recordings can take minutes. Nothing is\n        saved: the audio is not added to any library.\n\n        Args:\n            audio_base64: Base64-encoded audio bytes (wav/mp3/webm/m4a).\n            audio_path: Path to an audio file under OMNIVOICE_MCP_BASE_PATH\n                (relative to it, or absolute inside it). The base path is the\n                security boundary: with none configured, paths are refused.\n                Prefer this lane for LLM agents - the audio never enters the\n                agent's context.\n            language: Optional language hint; omit for auto-detect.\n\n        Returns:\n            JSON with the recognized text, language, and duration.",
+   "inputSchema": {
+    "properties": {
+     "audio_base64": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Audio Base64"
+     },
+     "audio_path": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Audio Path"
+     },
+     "language": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Language"
+     }
+    },
+    "title": "transcribeArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "check_health",
+   "description": "Check that the VoiceStudio backend is up and which device (GPU/CPU) it uses.\n\n        Call it first when another tool fails. Read-only.",
+   "inputSchema": {
+    "properties": {},
+    "title": "check_healthArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "clone_voice",
+   "description": "Clone a new voice profile from a reference audio sample.\n\n        Creates a persistent profile (not idempotent: a duplicate name is\n        rejected by the backend). Only clone a voice you have the right to use.\n\n        The new voice is immediately available for use with generate_speech\n        (pass the returned profile_id as the profile_id argument). Pass\n        exactly one of ref_audio_base64 or ref_audio_path.\n\n        Args:\n            name: A human-friendly name for the cloned voice.\n            ref_audio_base64: Base64-encoded audio (WAV, MP3, FLAC, etc.) of\n                the reference voice — 5-30 seconds of clean single-speaker\n                speech.\n            ref_text: Optional transcript of the reference audio (improves\n                quality for some engines).\n            instruct: Optional style instruction (e.g. 'whisper', 'excited').\n            language: Language of the reference audio (ISO code or 'Auto').\n            ref_audio_path: Path to the reference audio under\n                OMNIVOICE_MCP_BASE_PATH (relative to it, or absolute inside\n                it); refused when no base path is configured. Prefer this\n                lane for LLM agents - the clip never enters the context.\n\n        Returns:\n            JSON with the new profile's id, name, and kind.",
+   "inputSchema": {
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "ref_audio_base64": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Ref Audio Base64"
+     },
+     "ref_text": {
+      "default": "",
+      "title": "Ref Text",
+      "type": "string"
+     },
+     "instruct": {
+      "default": "",
+      "title": "Instruct",
+      "type": "string"
+     },
+     "language": {
+      "default": "Auto",
+      "title": "Language",
+      "type": "string"
+     },
+     "ref_audio_path": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Ref Audio Path"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "clone_voiceArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "describe_voice",
+   "description": "Preview how a voice description maps onto the design vocabulary.\n\n        Supported choices are gender (male, female); age (child, teenager,\n        young adult, middle-aged, elderly); pitch (very low, low, moderate,\n        high, very high pitch); style (whisper); and English accents\n        (american, british, australian, canadian, indian, japanese, korean,\n        chinese, russian, portuguese accent). For Chinese speech, a dialect\n        overrides the English accent: sichuan, dongbei/northeastern chinese,\n        henan, shaanxi, gansu, guilin, guizhou, jinan, ningxia, qingdao,\n        shijiazhuang, or yunnan. Timbre terms such as \"gravelly\" and \"raspy\"\n        and unsupported accents are ignored and returned in ``unmatched``.\n        Use this before ``design_voice`` to inspect the mapping. For voices\n        beyond this vocabulary, use ``clone_voice`` with reference audio.",
+   "inputSchema": {
+    "properties": {
+     "description": {
+      "title": "Description",
+      "type": "string"
+     }
+    },
+    "required": [
+     "description"
+    ],
+    "title": "describe_voiceArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "design_voice",
+   "description": "Create a stable design voice from a free-text description.\n\n        The description maps to the attributes shown by ``describe_voice``.\n        A description with no matching attribute is refused. The backend\n        attempts to render a fixed-seed identity sample while saving; when the\n        engine is unavailable, the profile remains saved and renders that\n        sample on first use, preserving its identity. Pass the returned\n        ``profile_id`` to ``generate_speech``.\n\n        Args:\n            name: Display name for the saved profile.\n            description: Words to map onto supported design attributes.\n            language: Saved ISO language code or \"Auto\".\n\n        Returns:\n            JSON containing the profile id, mapped attributes, and unmatched words.",
+   "inputSchema": {
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "description": {
+      "title": "Description",
+      "type": "string"
+     },
+     "language": {
+      "default": "Auto",
+      "title": "Language",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "description"
+    ],
+    "title": "design_voiceArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "list_engines",
+   "description": "List the TTS, ASR and LLM engines with install/availability state.\n\n        Use it to see which engines are installed and which one is active\n        before blaming a failed generation on the model. Read-only; installing\n        or switching engines is done in the VoiceStudio app.",
+   "inputSchema": {
+    "properties": {},
+    "title": "list_enginesArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "search_gallery_voices",
+   "description": "Search the local voice gallery (reference voices already on this machine).\n\n        Args:\n            query: Case-insensitive match on name, character or description.\n            category: Exact gallery category; omit for all.\n            limit: Max results, 1-100 (default 20).\n\n        Returns a JSON array of gallery entries. Gallery entries are not voice\n        profiles: to speak with one, save it as a profile in the app first,\n        then use list_voices. Read-only.",
+   "inputSchema": {
+    "properties": {
+     "query": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Query"
+     },
+     "category": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Category"
+     },
+     "limit": {
+      "default": 20,
+      "title": "Limit",
+      "type": "integer"
+     }
+    },
+    "title": "search_gallery_voicesArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "list_projects",
+   "description": "List saved studio projects, most recently updated first.\n\n        Args:\n            limit: Max projects returned, 1-200 (default 30).\n\n        Returns JSON rows with id, name, video_path, duration and timestamps.\n        Use get_project for one project's state. Read-only.",
+   "inputSchema": {
+    "properties": {
+     "limit": {
+      "default": 30,
+      "title": "Limit",
+      "type": "integer"
+     }
+    },
+    "title": "list_projectsArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "get_project",
+   "description": "Get one saved studio project by id (from list_projects).\n\n        The project's editor ``state`` is included when it is under about 20 KB;\n        a larger state is replaced by ``state_omitted`` with its size so it\n        cannot flood the agent's context. Read-only.",
+   "inputSchema": {
+    "properties": {
+     "project_id": {
+      "title": "Project Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "project_id"
+    ],
+    "title": "get_projectArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "list_history",
+   "description": "List recent speech generations (newest first), without audio bytes.\n\n        Args:\n            limit: Max items, 1-50 (default 20). Text is clipped to 500\n                characters per item (``text_truncated`` marks it); use\n                get_generation for the full text.\n\n        Each item has an id; the audio is served at ``/audio/<audio_id>.wav``\n        on the backend. Read-only.",
+   "inputSchema": {
+    "properties": {
+     "limit": {
+      "default": 20,
+      "title": "Limit",
+      "type": "integer"
+     }
+    },
+    "title": "list_historyArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "get_generation",
+   "description": "Get one past generation with its full text (id from list_history). Read-only.",
+   "inputSchema": {
+    "properties": {
+     "history_id": {
+      "title": "History Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "history_id"
+    ],
+    "title": "get_generationArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "list_dub_history",
+   "description": "List the most recent saved dubbing jobs (up to 30), without segment data.\n\n        Each row has the job id, source filename, duration, language and the\n        dubbed tracks available. Read-only.",
+   "inputSchema": {
+    "properties": {},
+    "title": "list_dub_historyArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "start_dub_prep",
+   "description": "Start dubbing: ingest a local video/audio file and return immediately.\n\n        This is the first, asynchronous stage of a dub. VoiceStudio copies the\n        file into a new dub job, extracts the audio and (optionally) separates\n        speech from background sound. It does NOT transcribe, translate or\n        render the dub: those stages continue in the VoiceStudio app on the\n        returned ``job_id``. Poll ``get_job_status(task_id)`` until the status is\n        ``done``; it never blocks.\n\n        Args:\n            media_path: Video or audio file under OMNIVOICE_MCP_BASE_PATH\n                (relative to it, or absolute inside it). Refused when no base\n                path is configured or the path escapes it.\n            input_type: \"video\" (default) or \"audio\" (audio-only dub).\n            source_lang: Optional spoken-language hint (ISO code); omit to detect.\n            separate_background: Split speech from background music/effects\n                (default true; slower, better dub).\n\n        Returns:\n            JSON with job_id, task_id and filename, or an ``error``.",
+   "inputSchema": {
+    "properties": {
+     "media_path": {
+      "title": "Media Path",
+      "type": "string"
+     },
+     "input_type": {
+      "default": "video",
+      "title": "Input Type",
+      "type": "string"
+     },
+     "source_lang": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Source Lang"
+     },
+     "separate_background": {
+      "default": true,
+      "title": "Separate Background",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "media_path"
+    ],
+    "title": "start_dub_prepArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "list_jobs",
+   "description": "List background jobs (dub prep, renders...), newest first.\n\n        Args:\n            status: \"active\" (pending + running), or one of pending, running,\n                done, failed, cancelled; omit for all.\n            limit: Max jobs, 1-100 (default 20).\n\n        Returns a JSON array of {id, type, project_id, status, created_at,\n        updated_at, finished_at, error}. Read-only.",
+   "inputSchema": {
+    "properties": {
+     "status": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Status"
+     },
+     "limit": {
+      "default": 20,
+      "title": "Limit",
+      "type": "integer"
+     }
+    },
+    "title": "list_jobsArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "get_job_status",
+   "description": "Check one background job, e.g. the ``task_id`` from start_dub_prep.\n\n        Returns {id, type, status, created_at, updated_at, finished_at, error}\n        plus ``meta`` when small. ``status`` is pending, running, done, failed\n        or cancelled; a failed job explains itself in ``error``. Cheap, never\n        waits: call it again later. Read-only.",
+   "inputSchema": {
+    "properties": {
+     "job_id": {
+      "title": "Job Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "job_id"
+    ],
+    "title": "get_job_statusArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_hardware",
+   "description": "Inspect measured CPU, RAM, VRAM, pagefile, disk, T0-T4 tier, and Jarvis Core status.",
+   "inputSchema": {
+    "properties": {},
+    "title": "studio_hardwareArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_models",
+   "description": "List declarative Audio Studio models with optional role or state filters.",
+   "inputSchema": {
+    "properties": {
+     "role": {
+      "default": "",
+      "title": "Role",
+      "type": "string"
+     },
+     "state": {
+      "default": "",
+      "title": "State",
+      "type": "string"
+     }
+    },
+    "title": "studio_modelsArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_models_recommend",
+   "description": "Return hardware-adaptive model recommendations across ASR, TTS, VAD, enhancement, diarization, and music.",
+   "inputSchema": {
+    "properties": {},
+    "title": "studio_models_recommendArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_model_install",
+   "description": "Download or stage an Audio Studio model and verify required files + SHA-256 checksum.",
+   "inputSchema": {
+    "properties": {
+     "model_id": {
+      "title": "Model Id",
+      "type": "string"
+     },
+     "source_path": {
+      "default": "",
+      "title": "Source Path",
+      "type": "string"
+     }
+    },
+    "required": [
+     "model_id"
+    ],
+    "title": "studio_model_installArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_model_unload",
+   "description": "Unload a warm isolated worker, reclaim GPU VRAM, and release its Core lease.",
+   "inputSchema": {
+    "properties": {
+     "model_id": {
+      "title": "Model Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "model_id"
+    ],
+    "title": "studio_model_unloadArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_job_submit",
+   "description": "Submit a persistent, cancellable asynchronous Audio Studio job.",
+   "inputSchema": {
+    "properties": {
+     "task_type": {
+      "title": "Task Type",
+      "type": "string"
+     },
+     "input_data": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Input Data"
+     },
+     "parameters": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Parameters"
+     },
+     "resource_profile": {
+      "default": "auto",
+      "title": "Resource Profile",
+      "type": "string"
+     },
+     "idempotency_key": {
+      "default": "",
+      "title": "Idempotency Key",
+      "type": "string"
+     },
+     "resumable": {
+      "default": false,
+      "title": "Resumable",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "task_type"
+    ],
+    "title": "studio_job_submitArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_job_status",
+   "description": "Inspect status, stage, progress, outputs, and errors for an Audio Studio job.",
+   "inputSchema": {
+    "properties": {
+     "job_id": {
+      "title": "Job Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "job_id"
+    ],
+    "title": "studio_job_statusArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_job_cancel",
+   "description": "Cancel a queued or running Audio Studio job immediately.",
+   "inputSchema": {
+    "properties": {
+     "job_id": {
+      "title": "Job Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "job_id"
+    ],
+    "title": "studio_job_cancelArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_transcribe",
+   "description": "Transcribe an uploaded artifact or audio file using Silero VAD v5 and Audio Studio ASR workers.",
+   "inputSchema": {
+    "properties": {
+     "artifact_id": {
+      "default": "",
+      "title": "Artifact Id",
+      "type": "string"
+     },
+     "audio_path": {
+      "default": "",
+      "title": "Audio Path",
+      "type": "string"
+     },
+     "model_id": {
+      "default": "auto",
+      "title": "Model Id",
+      "type": "string"
+     },
+     "language": {
+      "default": "",
+      "title": "Language",
+      "type": "string"
+     },
+     "hotwords": {
+      "default": "",
+      "title": "Hotwords",
+      "type": "string"
+     }
+    },
+    "title": "studio_transcribeArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_voices",
+   "description": "List built-in preset and consented cloned voice profiles.",
+   "inputSchema": {
+    "properties": {},
+    "title": "studio_voicesArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_tts_speak",
+   "description": "Synthesize speech using Kokoro / Indic Tiny TTS / OmniVoice with provenance & delivery plan.",
+   "inputSchema": {
+    "properties": {
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "voice_id": {
+      "default": "jarvis_warm_en",
+      "title": "Voice Id",
+      "type": "string"
+     },
+     "emotion": {
+      "default": "auto",
+      "title": "Emotion",
+      "type": "string"
+     },
+     "rate": {
+      "default": 1.0,
+      "title": "Rate",
+      "type": "number"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "title": "studio_tts_speakArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_audio_enhance",
+   "description": "Run non-destructive float32 DSP mastering (`conversation`, `narration`, `dubbing`, `meeting`, `music`, `raw`).",
+   "inputSchema": {
+    "properties": {
+     "artifact_id": {
+      "default": "",
+      "title": "Artifact Id",
+      "type": "string"
+     },
+     "audio_path": {
+      "default": "",
+      "title": "Audio Path",
+      "type": "string"
+     },
+     "profile": {
+      "default": "narration",
+      "title": "Profile",
+      "type": "string"
+     },
+     "bypass": {
+      "default": false,
+      "title": "Bypass",
+      "type": "boolean"
+     }
+    },
+    "title": "studio_audio_enhanceArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_diarize",
+   "description": "Run multi-speaker diarization with word alignment and JSON/SRT/VTT/Markdown/summary exports.",
+   "inputSchema": {
+    "properties": {
+     "artifact_id": {
+      "default": "",
+      "title": "Artifact Id",
+      "type": "string"
+     },
+     "audio_path": {
+      "default": "",
+      "title": "Audio Path",
+      "type": "string"
+     },
+     "num_speakers": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Num Speakers"
+     },
+     "channel_mode": {
+      "default": "auto",
+      "title": "Channel Mode",
+      "type": "string"
+     },
+     "speaker_map": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "type": "string"
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Speaker Map"
+     }
+    },
+    "title": "studio_diarizeArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_diarize_rename",
+   "description": "Rename detected speaker IDs to human names and regenerate exported transcript files.",
+   "inputSchema": {
+    "properties": {
+     "diarization_id": {
+      "title": "Diarization Id",
+      "type": "string"
+     },
+     "speaker_map": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Speaker Map",
+      "type": "object"
+     }
+    },
+    "required": [
+     "diarization_id",
+     "speaker_map"
+    ],
+    "title": "studio_diarize_renameArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_telephony_draft",
+   "description": "Validate a CallBrief, AI disclosure, DNC check, and preset voice without dialing automatically.",
+   "inputSchema": {
+    "properties": {
+     "brief": {
+      "additionalProperties": true,
+      "title": "Brief",
+      "type": "object"
+     },
+     "provider": {
+      "default": "loopback_sim",
+      "title": "Provider",
+      "type": "string"
+     }
+    },
+    "required": [
+     "brief"
+    ],
+    "title": "studio_telephony_draftArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_telephony_status",
+   "description": "Inspect status, consent, outcome, and masked transcript of an outbound call.",
+   "inputSchema": {
+    "properties": {
+     "call_id": {
+      "title": "Call Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "call_id"
+    ],
+    "title": "studio_telephony_statusArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_music_generate",
+   "description": "Generate mastered stereo music in Core exclusive mode with automatic snapshot restoration.",
+   "inputSchema": {
+    "properties": {
+     "prompt": {
+      "title": "Prompt",
+      "type": "string"
+     },
+     "duration_s": {
+      "default": 6.0,
+      "title": "Duration S",
+      "type": "number"
+     },
+     "bpm": {
+      "default": 96.0,
+      "title": "Bpm",
+      "type": "number"
+     },
+     "style": {
+      "default": "ambient",
+      "title": "Style",
+      "type": "string"
+     }
+    },
+    "required": [
+     "prompt"
+    ],
+    "title": "studio_music_generateArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_sfx_generate",
+   "description": "Generate mastered stereo SFX/Foley audio with `sfx_library` cache reuse.",
+   "inputSchema": {
+    "properties": {
+     "prompt": {
+      "title": "Prompt",
+      "type": "string"
+     },
+     "duration_s": {
+      "default": 2.0,
+      "title": "Duration S",
+      "type": "number"
+     },
+     "seed": {
+      "default": 42,
+      "title": "Seed",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "prompt"
+    ],
+    "title": "studio_sfx_generateArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_dub_media",
+   "description": "Run end-to-end audio/video dubbing with speaker casting, timing fit, ducked bed, and muxing.",
+   "inputSchema": {
+    "properties": {
+     "artifact_id": {
+      "default": "",
+      "title": "Artifact Id",
+      "type": "string"
+     },
+     "media_path": {
+      "default": "",
+      "title": "Media Path",
+      "type": "string"
+     },
+     "target_language": {
+      "default": "en",
+      "title": "Target Language",
+      "type": "string"
+     },
+     "voice_cast": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "type": "string"
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Voice Cast"
+     },
+     "glossary": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "type": "string"
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Glossary"
+     }
+    },
+    "title": "studio_dub_mediaArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_longform_render",
+   "description": "Parse chapters (`# Title`) + `[voice:NAME]` switches + pauses into mastered audiobook audio.",
+   "inputSchema": {
+    "properties": {
+     "script_text": {
+      "title": "Script Text",
+      "type": "string"
+     },
+     "default_voice": {
+      "default": "jarvis_warm_en",
+      "title": "Default Voice",
+      "type": "string"
+     },
+     "export_m4b": {
+      "default": false,
+      "title": "Export M4B",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "script_text"
+    ],
+    "title": "studio_longform_renderArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_resources",
+   "description": "Inspect live Jarvis Core GPU/RAM leases, saved snapshots, and isolated warm workers.",
+   "inputSchema": {
+    "properties": {},
+    "title": "studio_resourcesArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_devices",
+   "description": "Enumerate host audio input/output devices via Windows PortAudio / WASAPI.",
+   "inputSchema": {
+    "properties": {},
+    "title": "studio_devicesArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_mic_test",
+   "description": "Open Windows microphone briefly, measure signal metrics + VAD, and delete temp audio.",
+   "inputSchema": {
+    "properties": {
+     "device_index": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Device Index"
+     },
+     "duration_s": {
+      "default": 0.8,
+      "title": "Duration S",
+      "type": "number"
+     }
+    },
+    "title": "studio_mic_testArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_capabilities",
+   "description": "Inspect abstract capabilities, detected runtime backends (CUDA/CPU/ONNX/DirectML), and active selections.",
+   "inputSchema": {
+    "properties": {},
+    "title": "studio_capabilitiesArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_capability_swap",
+   "description": "Atomically swap active model for a capability (`asr`, `tts`, `vad`, etc.) with rollback on failure.",
+   "inputSchema": {
+    "properties": {
+     "capability": {
+      "title": "Capability",
+      "type": "string"
+     },
+     "model_id": {
+      "title": "Model Id",
+      "type": "string"
+     },
+     "device": {
+      "default": "auto",
+      "title": "Device",
+      "type": "string"
+     },
+     "test_load": {
+      "default": true,
+      "title": "Test Load",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "capability",
+     "model_id"
+    ],
+    "title": "studio_capability_swapArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_profile_select",
+   "description": "Select a configuration profile (`Low Resource`, `Balanced`, `High Quality`, `Fastest Response`, `CPU Only`).",
+   "inputSchema": {
+    "properties": {
+     "profile": {
+      "title": "Profile",
+      "type": "string"
+     }
+    },
+    "required": [
+     "profile"
+    ],
+    "title": "studio_profile_selectArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_pipelines_list",
+   "description": "List saved custom DAG pipelines and built-in workflow templates.",
+   "inputSchema": {
+    "properties": {
+     "templates_only": {
+      "default": false,
+      "title": "Templates Only",
+      "type": "boolean"
+     }
+    },
+    "title": "studio_pipelines_listArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_pipeline_plan",
+   "description": "Preview resource requirements, model substitutions, and parallelism before executing a pipeline.",
+   "inputSchema": {
+    "properties": {
+     "pipeline_id": {
+      "title": "Pipeline Id",
+      "type": "string"
+     },
+     "model_overrides": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "type": "string"
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Model Overrides"
+     }
+    },
+    "required": [
+     "pipeline_id"
+    ],
+    "title": "studio_pipeline_planArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_pipeline_execute",
+   "description": "Execute a DAG pipeline by ID (`tpl_audio_transcription`, `tpl_enhance_transcription`, etc.).",
+   "inputSchema": {
+    "properties": {
+     "pipeline_id": {
+      "title": "Pipeline Id",
+      "type": "string"
+     },
+     "inputs": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Inputs"
+     },
+     "model_overrides": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "type": "string"
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Model Overrides"
+     }
+    },
+    "required": [
+     "pipeline_id"
+    ],
+    "title": "studio_pipeline_executeArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_pipeline_run_status",
+   "description": "Inspect stage states, intermediate outputs, and logs for a DAG pipeline run.",
+   "inputSchema": {
+    "properties": {
+     "run_id": {
+      "title": "Run Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "run_id"
+    ],
+    "title": "studio_pipeline_run_statusArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_brain_contract",
+   "description": "Export versioned capability schema & active defaults for external orchestrator/brain integration.",
+   "inputSchema": {
+    "properties": {},
+    "title": "studio_brain_contractArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_brain_invoke",
+   "description": "Execute any Audio Studio capability via decoupled versioned v1.0.0 contract.",
+   "inputSchema": {
+    "properties": {
+     "capability": {
+      "title": "Capability",
+      "type": "string"
+     },
+     "input_data": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Input Data"
+     },
+     "parameters": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Parameters"
+     },
+     "model_id": {
+      "default": "",
+      "title": "Model Id",
+      "type": "string"
+     },
+     "execution_mode": {
+      "default": "sync",
+      "title": "Execution Mode",
+      "type": "string"
+     }
+    },
+    "required": [
+     "capability"
+    ],
+    "title": "studio_brain_invokeArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_nodes",
+   "description": "Inspect registered remote compute nodes and local node capability advertisement.",
+   "inputSchema": {
+    "properties": {},
+    "title": "studio_nodesArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "studio_node_register",
+   "description": "Register a distributed worker node endpoint for multi-node DAG stage scheduling.",
+   "inputSchema": {
+    "properties": {
+     "node_id": {
+      "title": "Node Id",
+      "type": "string"
+     },
+     "endpoint_url": {
+      "title": "Endpoint Url",
+      "type": "string"
+     },
+     "supported_capabilities": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Supported Capabilities"
+     },
+     "gpu_vram_mb": {
+      "default": 0,
+      "title": "Gpu Vram Mb",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "node_id",
+     "endpoint_url"
+    ],
+    "title": "studio_node_registerArguments",
+    "type": "object"
+   }
+  }
+ ]
+}

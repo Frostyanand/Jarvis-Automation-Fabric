@@ -1,0 +1,596 @@
+/* ============================================================ command stage */
+.cmd-stage {
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-solid) 40%, transparent);
+  clip-path: polygon(22px 0, 100% 0, 100% calc(100% - 22px), calc(100% - 22px) 100%, 0 100%, 0 22px);
+}
+.cmd-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--accent) 7%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--accent) 7%, transparent) 1px, transparent 1px);
+  background-size: 40px 40px;
+  mask-image: radial-gradient(70% 70% at 50% 50%, #000 30%, transparent 100%);
+}
+.cmd-core {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.core-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.hud {
+  position: relative;
+  width: min(72%, 76vh, 580px);
+  aspect-ratio: 1;
+  overflow: visible;
+  pointer-events: none;
+}
+.hud-ring {
+  fill: none;
+  stroke: var(--accent);
+  transform-origin: 300px 300px;
+  transform-box: view-box;
+}
+.hud-ring.r1 {
+  stroke-opacity: 0.35;
+  stroke-width: 1;
+  animation: hudspin 60s linear infinite;
+}
+.hud-ring.r2 {
+  stroke-opacity: 0.55;
+  stroke-width: 2;
+  animation: hudspin 26s linear infinite reverse;
+}
+.hud-ring.r3 {
+  stroke: var(--accent2);
+  stroke-opacity: 0.6;
+  stroke-width: 3;
+  stroke-linecap: round;
+  animation: hudspin 14s linear infinite;
+}
+.hud-ring.r4 {
+  stroke-opacity: 0.5;
+  stroke-width: 2;
+  animation: hudspin 40s linear infinite;
+}
+.hud[data-phase="thinking"] .hud-ring.r2,
+.hud[data-phase="thinking"] .hud-ring.r3,
+.hud[data-phase="acting"] .hud-ring.r3 {
+  animation-duration: 3s;
+}
+.hud[data-phase="thinking"] .hud-ring.r1 {
+  animation-duration: 12s;
+}
+.hud[data-phase="listening"] .hud-ring.r4 {
+  animation: hudpulse 0.6s ease-in-out infinite alternate;
+}
+@keyframes hudspin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes hudpulse {
+  to {
+    transform: scale(1.06);
+    stroke-opacity: 1;
+  }
+}
+
+.sat .sat-link {
+  stroke: var(--accent);
+  stroke-opacity: 0.18;
+  stroke-width: 1;
+  stroke-dasharray: 3 6;
+}
+.sat .sat-box {
+  fill: color-mix(in srgb, var(--surface-solid) 85%, transparent);
+  stroke: var(--accent);
+  stroke-opacity: 0.6;
+  stroke-width: 1.5;
+}
+.sat .sat-dot {
+  fill: var(--muted);
+}
+.sat text {
+  fill: var(--muted);
+  font-family: var(--font-tech);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+}
+.sat[data-state="ready"] .sat-dot {
+  fill: var(--accent);
+}
+.sat[data-state="ready"] text {
+  fill: var(--text);
+}
+.sat[data-state="offline"] .sat-dot {
+  fill: #ff5c78;
+}
+.sat[data-state="busy"] .sat-dot {
+  fill: var(--accent2);
+  animation: blinkfast 0.5s steps(1) infinite;
+}
+.sat[data-state="busy"] .sat-box {
+  stroke: var(--accent2);
+  stroke-opacity: 1;
+  filter: drop-shadow(0 0 6px var(--accent2));
+}
+.sat[data-state="busy"] text {
+  fill: var(--accent2);
+}
+.sat[data-state="busy"] .sat-link {
+  stroke: var(--accent2);
+  stroke-opacity: 0.85;
+  stroke-width: 1.6;
+  animation: dashflow 0.6s linear infinite;
+}
+@keyframes dashflow {
+  to {
+    stroke-dashoffset: -18;
+  }
+}
+@keyframes blinkfast {
+  50% {
+    opacity: 0.2;
+  }
+}
+
+.cmd-phase {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-tech);
+  font-size: 12px;
+  letter-spacing: 0.4em;
+  color: var(--ink);
+  text-shadow: 0 0 12px color-mix(in srgb, var(--accent) 60%, transparent);
+  padding: 8px 16px 8px 18px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-solid) 70%, transparent);
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+}
+.cmd-phase-dot {
+  width: 7px;
+  height: 7px;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent);
+  animation: blinkfast 1.6s steps(1) infinite;
+}
+.cmd-phase-dot[data-phase="thinking"],
+.cmd-phase-dot[data-phase="acting"] {
+  background: var(--accent2);
+  box-shadow: 0 0 10px var(--accent2);
+  animation-duration: 0.35s;
+}
+
+/* HUD cards */
+.hud-card {
+  position: absolute;
+  width: 210px;
+  padding: 12px 14px;
+  background: color-mix(in srgb, var(--surface-solid) 72%, transparent);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(10px);
+  font-size: 11.5px;
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+}
+.hud-card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 28px;
+  height: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent);
+}
+.hud-tl {
+  top: 16px;
+  left: 16px;
+}
+.hud-tr {
+  top: 16px;
+  right: 16px;
+}
+.hud-bl {
+  left: 16px;
+  bottom: 16px;
+  width: 250px;
+}
+.hud-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--font-tech);
+  font-size: 10px;
+  letter-spacing: 0.3em;
+  color: var(--ink);
+  margin-bottom: 10px;
+}
+.hud-title span {
+  font-size: 9px;
+  letter-spacing: 0.15em;
+  padding: 2px 6px;
+  border: 1px solid currentColor;
+}
+.hud-title .sim {
+  color: var(--muted);
+}
+.hud-foot {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud-empty {
+  color: var(--muted);
+}
+.meter {
+  margin-bottom: 8px;
+}
+.meter-l {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.meter-l b {
+  color: var(--text);
+  font-weight: 600;
+}
+.meter-bar {
+  height: 4px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  overflow: hidden;
+}
+.meter-bar i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+  box-shadow: 0 0 8px var(--accent);
+  transition: width 1.2s ease;
+}
+.mod-row {
+  display: grid;
+  grid-template-columns: 10px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+.mod-row i {
+  width: 6px;
+  height: 6px;
+  background: var(--muted);
+}
+.mod-row em {
+  font-style: normal;
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+}
+.mod-row[data-state="ready"] i {
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+}
+.mod-row[data-state="ready"] em {
+  color: var(--ink);
+}
+.mod-row[data-state="busy"] i {
+  background: var(--accent2);
+  box-shadow: 0 0 8px var(--accent2);
+  animation: blinkfast 0.5s steps(1) infinite;
+}
+.mod-row[data-state="busy"] em {
+  color: var(--accent2);
+}
+.mod-row[data-state="offline"] i {
+  background: #ff5c78;
+}
+
+/* operations */
+.op {
+  padding: 6px 0;
+}
+.op + .op {
+  border-top: 1px dashed var(--line);
+}
+.op-top {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 8px;
+  align-items: baseline;
+}
+.op-mod {
+  color: var(--ink);
+  font-weight: 700;
+}
+.op-title {
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.op-st {
+  font-size: 10px;
+  color: var(--accent2);
+}
+.op[data-status="done"] .op-st {
+  color: var(--ink);
+}
+.op-bar {
+  height: 2px;
+  margin-top: 5px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.op-bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent2);
+  transition: width 0.3s ease;
+}
+.op[data-status="done"] .op-bar i {
+  background: var(--accent);
+}
+.op.big {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+.op.big + .op.big {
+  border-top: 1px solid var(--line);
+}
+
+/* ============================================================ command chat */
+.cmd-chat {
+  border-radius: 6px;
+  clip-path: polygon(0 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 22px 100%, 0 calc(100% - 22px));
+}
+.cmd-chat-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.cmd-chat-title {
+  font-family: var(--font-tech);
+  font-size: 12px;
+  letter-spacing: 0.32em;
+  color: var(--ink);
+}
+.cmd-chat-meta {
+  font-size: 10.5px;
+  color: var(--muted);
+  letter-spacing: 0.1em;
+  margin-right: auto;
+}
+.cmd-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.cmd-msg {
+  animation: cmdIn 0.35s ease both;
+  border-left: 2px solid var(--line);
+  padding-left: 12px;
+}
+.cmd-msg.assistant {
+  border-left-color: var(--accent);
+}
+.cmd-msg.user {
+  border-left-color: var(--accent2);
+}
+@keyframes cmdIn {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+.cmd-msg-meta {
+  display: flex;
+  gap: 10px;
+  font-size: 10.5px;
+  letter-spacing: 0.18em;
+  margin-bottom: 6px;
+}
+.cmd-msg-meta span {
+  font-family: var(--font-tech);
+  color: var(--ink);
+}
+.cmd-msg.user .cmd-msg-meta span {
+  color: var(--accent2);
+}
+.cmd-msg-meta time {
+  color: var(--muted);
+}
+.cmd-msg-body {
+  font-size: 13.5px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+}
+.cmd-delegs {
+  margin: 4px 0 8px;
+}
+.scramble {
+  color: var(--ink);
+  letter-spacing: 0.1em;
+  opacity: 0.8;
+}
+.cmd-empty {
+  margin: auto 0;
+  padding: 8px 4px;
+}
+.cmd-empty-title {
+  font-family: var(--font-tech);
+  font-size: 18px;
+  letter-spacing: 0.08em;
+  color: var(--ink);
+  text-shadow: 0 0 16px color-mix(in srgb, var(--accent) 45%, transparent);
+  margin-bottom: 10px;
+}
+.cmd-empty p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+  margin: 0 0 16px;
+}
+.cmd-sugs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cmd-sugs button {
+  text-align: left;
+  font-size: 12.5px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+  transition: background 0.2s, border-color 0.2s, transform 0.2s;
+}
+.cmd-sugs button span {
+  color: var(--ink);
+  margin-right: 6px;
+}
+.cmd-sugs button:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  transform: translateX(3px);
+}
+
+@media (max-width: 1180px) {
+  .hud-card {
+    width: 180px;
+  }
+  .hud-bl {
+    display: none;
+  }
+}
+@media (max-width: 980px) {
+  .hud-card {
+    display: none;
+  }
+}
+
+.cmd-reasoning {
+  margin: 2px 0 8px;
+  border: 1px dashed var(--line);
+  padding: 6px 10px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.cmd-reasoning summary {
+  cursor: pointer;
+  letter-spacing: 0.16em;
+  font-size: 10px;
+  color: var(--ink);
+  list-style: none;
+}
+.cmd-reasoning summary::before {
+  content: "▸ ";
+}
+.cmd-reasoning[open] summary::before {
+  content: "▾ ";
+}
+.cmd-reasoning div {
+  margin-top: 6px;
+  white-space: pre-wrap;
+  line-height: 1.55;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.hud-model {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  display: grid;
+  gap: 2px;
+}
+.hud-model span {
+  font-family: var(--font-tech);
+  font-size: 9px;
+  letter-spacing: 0.3em;
+  color: var(--ink);
+}
+.hud-model b {
+  font-weight: 600;
+  font-size: 11.5px;
+}
+.hud-model em {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--accent2);
+  letter-spacing: 0.08em;
+}
+
+.md pre {
+  margin: 8px 0;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--accent);
+  overflow-x: auto;
+  font-size: 12.5px;
+  white-space: pre;
+}
+.md code {
+  font-family: var(--font-mono);
+  color: var(--ink);
+}
+.md pre code {
+  color: var(--text);
+}
+.md strong {
+  color: var(--ink);
+  font-weight: 700;
+}
+.md-h {
+  font-family: var(--font-tech);
+  letter-spacing: 0.12em;
+  color: var(--ink);
+  margin: 10px 0 4px;
+  font-size: 12px;
+  text-transform: uppercase;
+}
+.md-h1 {
+  font-size: 14px;
+}
+.md-li {
+  position: relative;
+}
+.md-bullet,
+.md-num {
+  position: absolute;
+  left: 0;
+  color: var(--accent2);
+}
+.md-num {
+  left: -4px;
+  font-size: 11.5px;
+}
+.md-gap {
+  height: 8px;
+}

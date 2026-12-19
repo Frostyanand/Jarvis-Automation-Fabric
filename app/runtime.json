@@ -1,0 +1,40 @@
+{
+  "_comment": "Which model each mode runs. Paths are relative to the Jarvis root. Jarvis Core owns the Ollama runtime: the app asks Core (/v1/runtime/acquire with models_dir / gguf_path / preload) for a GPU lease and Core starts, imports and loads the model. 'models_dir' can point anywhere (a module's store or app/models).",
+  "core_url": "http://127.0.0.1:11440",
+  "swap_delay_sec": 5,
+  "history_messages": 24,
+  "modes": {
+    "command": {
+      "label": "Ornith 1.5 9B Uncensored",
+      "short": "Ornith 9B",
+      "tag": "ornith-uncensored:9b",
+      "num_ctx": 8192,
+      "vram_est_mb": 5400,
+      "think": true,
+      "prompt": "app/prompts/jarvis.md",
+      "options": {
+        "temperature": 0.6,
+        "top_p": 0.95
+      },
+      "models_dir": "modules/Portable_Agentic-dev-kit/models"
+    },
+    "companion": {
+      "label": "Gemma 4 E4B (Q4_K_M)",
+      "short": "Gemma 4 E4B",
+      "tag": "mira-gemma4:e4b",
+      "models_dir": "app/models/ollama",
+      "gguf": "app/models/_downloads/google_gemma-4-E4B-it-Q4_K_M.gguf",
+      "num_ctx": 8192,
+      "vram_est_mb": 4400,
+      "think": false,
+      "prompt": "app/prompts/mira.md",
+      "options": {
+        "temperature": 0.9,
+        "top_p": 0.95,
+        "top_k": 64,
+        "repeat_penalty": 1.05
+      },
+      "gguf_url": "https://huggingface.co/bartowski/google_gemma-4-E4B-it-GGUF/resolve/main/google_gemma-4-E4B-it-Q4_K_M.gguf"
+    }
+  }
+}

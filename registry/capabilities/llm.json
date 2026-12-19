@@ -1,0 +1,135 @@
+{
+ "domain": "llm",
+ "module": "cloud-router",
+ "capabilities": [
+  {
+   "id": "llm.chat",
+   "tool": "route_chat",
+   "summary": "Ask a pooled cloud model (free and paid providers with failover)",
+   "permission": "safe",
+   "expose": [
+    "prompt",
+    "system",
+    "complexity",
+    "preferred_model"
+   ],
+   "use_when": "a second opinion, long-form writing, or reasoning beyond what you can do locally",
+   "output": {
+    "pick": [
+     "choices.0.message.content"
+    ],
+    "max_chars": 3500
+   }
+  },
+  {
+   "id": "llm.code",
+   "tool": "route_coding",
+   "summary": "Ask the cloud coding model list (code generation, review, debugging)",
+   "permission": "safe",
+   "expose": [
+    "prompt",
+    "system",
+    "complexity",
+    "preferred_model"
+   ],
+   "output": {
+    "pick": [
+     "choices.0.message.content"
+    ],
+    "max_chars": 3500
+   }
+  },
+  {
+   "id": "llm.fusion",
+   "tool": "route_fusion",
+   "summary": "Ask 2-5 models in parallel and merge into one higher-confidence answer (uses several providers' quota)",
+   "permission": "costly",
+   "expose": [
+    "prompt",
+    "system",
+    "k"
+   ],
+   "output": {
+    "pick": [
+     "choices.0.message.content"
+    ],
+    "max_chars": 3500
+   }
+  },
+  {
+   "id": "llm.embed",
+   "tool": "route_embeddings",
+   "summary": "Embedding vectors for text",
+   "permission": "safe",
+   "expose": [
+    "input"
+   ],
+   "output": {
+    "pick": [
+     "usage",
+     "model"
+    ],
+    "max_chars": 300
+   }
+  },
+  {
+   "id": "llm.rerank",
+   "tool": "route_rerank",
+   "summary": "Rank documents by relevance to a query",
+   "permission": "safe",
+   "expose": [
+    "query",
+    "documents",
+    "top_n"
+   ],
+   "output": {
+    "max_chars": 1500
+   }
+  },
+  {
+   "id": "llm.video",
+   "tool": "route_video",
+   "summary": "Generate a short video from a prompt (cloud video models via the dev kit, slow)",
+   "permission": "costly",
+   "expose": [
+    "prompt",
+    "aspect_ratio",
+    "duration_sec"
+   ],
+   "output": {
+    "max_chars": 1200
+   },
+   "async": {
+    "mode": "background",
+    "timeout_s": 1800
+   },
+   "module": "agentic-dev-kit"
+  },
+  {
+   "id": "llm.status",
+   "tool": "router_status",
+   "summary": "Is the cloud router up, and which engines are online",
+   "permission": "safe",
+   "output": {
+    "max_chars": 700
+   }
+  },
+  {
+   "id": "llm.endpoints",
+   "tool": "route_list_endpoints",
+   "summary": "Routing lists and models the router offers",
+   "permission": "safe",
+   "output": {
+    "rows": {
+     "path": "builtin_endpoints.endpoints",
+     "fields": [
+      "slug",
+      "kind",
+      "description"
+     ]
+    },
+    "max_chars": 1500
+   }
+  }
+ ]
+}

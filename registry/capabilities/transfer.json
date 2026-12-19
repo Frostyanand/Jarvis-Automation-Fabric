@@ -1,0 +1,301 @@
+{
+ "domain": "transfer",
+ "module": "plexo",
+ "capabilities": [
+  {
+   "id": "transfer.probe",
+   "tool": "probe_download",
+   "summary": "Inspect a URL, magnet or .torrent first: size, resumability, speed hints",
+   "permission": "safe",
+   "expose": [
+    "url",
+    "referer"
+   ],
+   "output": {
+    "max_chars": 1000
+   }
+  },
+  {
+   "id": "transfer.download",
+   "tool": "start_download",
+   "summary": "Download a file, magnet, torrent or NZB over all enabled networks (async)",
+   "permission": "costly",
+   "expose": [
+    "url",
+    "destinationDir",
+    "fileName",
+    "selectedFiles",
+    "interfaceIds"
+   ],
+   "use_when": "the user asks to download something, or you have a verified link they want saved",
+   "notes": [
+    "Probe unknown links first and check free space for big files. Never run or open downloaded files.",
+    "Returns a transfer id; the app tracks it and posts when it finishes.",
+    "If a transfer sits at 0% with no speed, read transfer.networks: only networks that are enabled and reachable carry data. Pass interfaceIds (e.g. [\"Wi-Fi\"]) with the real network."
+   ],
+   "output": {
+    "max_chars": 800
+   },
+   "async": {
+    "mode": "poll",
+    "id_path": "id",
+    "poll": {
+     "capability": "transfer.status",
+     "arg": "id"
+    },
+    "state_path": "status",
+    "done": [
+     "completed",
+     "complete",
+     "done",
+     "seeding"
+    ],
+    "failed": [
+     "error",
+     "cancelled",
+     "failed"
+    ],
+    "progress_path": "progressPct",
+    "interval_s": 5,
+    "timeout_s": 21600
+   },
+   "paths": [
+    "destinationDir"
+   ]
+  },
+  {
+   "id": "transfer.upload",
+   "tool": "start_upload",
+   "summary": "Upload a local file or folder to S3, Hugging Face, Azure, GCS, etc. (leaves this machine)",
+   "permission": "external",
+   "expose": [
+    "sourcePath",
+    "provider",
+    "providerConfig"
+   ],
+   "notes": [
+    "providerConfig carries credentials: use only values the user gave in this chat; never invent, guess or repeat secrets."
+   ],
+   "output": {
+    "max_chars": 800
+   },
+   "async": {
+    "mode": "poll",
+    "id_path": "id",
+    "poll": {
+     "capability": "transfer.status",
+     "arg": "id"
+    },
+    "state_path": "status",
+    "done": [
+     "completed",
+     "complete",
+     "done",
+     "seeding"
+    ],
+    "failed": [
+     "error",
+     "cancelled",
+     "failed"
+    ],
+    "progress_path": "progressPct",
+    "interval_s": 5,
+    "timeout_s": 21600
+   },
+   "paths": [
+    "sourcePath"
+   ]
+  },
+  {
+   "id": "transfer.list",
+   "tool": "list_transfers",
+   "summary": "Active, queued and recent transfers with progress",
+   "permission": "safe",
+   "expose": [
+    "direction",
+    "status"
+   ],
+   "output": {
+    "rows": {
+     "path": "transfers",
+     "fields": [
+      "id",
+      "direction",
+      "fileName",
+      "status",
+      "progressPct",
+      "speedBytesPerSec",
+      "error"
+     ]
+    },
+    "max_chars": 1800
+   }
+  },
+  {
+   "id": "transfer.status",
+   "tool": "get_transfer_status",
+   "summary": "Progress, speed and ETA of one transfer",
+   "permission": "safe",
+   "expose": [
+    "id"
+   ],
+   "output": {
+    "pick": [
+     "id",
+     "status",
+     "fileName",
+     "progressPct",
+     "bytesTransferred",
+     "totalBytes",
+     "speedBytesPerSec",
+     "etaSeconds",
+     "error"
+    ],
+    "max_chars": 700
+   }
+  },
+  {
+   "id": "transfer.wait",
+   "tool": "wait_for_transfer",
+   "summary": "Wait (up to 20 s) for a transfer to finish",
+   "permission": "safe",
+   "expose": [
+    "id"
+   ],
+   "locked": {
+    "timeoutSeconds": 20
+   },
+   "output": {
+    "max_chars": 700
+   }
+  },
+  {
+   "id": "transfer.pause",
+   "tool": "pause_transfer",
+   "summary": "Pause a transfer, keeping its progress",
+   "permission": "safe",
+   "expose": [
+    "id"
+   ]
+  },
+  {
+   "id": "transfer.resume",
+   "tool": "resume_transfer",
+   "summary": "Resume a paused or failed transfer",
+   "permission": "safe",
+   "expose": [
+    "id"
+   ]
+  },
+  {
+   "id": "transfer.cancel",
+   "tool": "cancel_transfer",
+   "summary": "Cancel a transfer",
+   "permission": "safe",
+   "expose": [
+    "id"
+   ]
+  },
+  {
+   "id": "transfer.remove",
+   "tool": "remove_transfer",
+   "summary": "Remove a transfer from the list (never deletes the file)",
+   "permission": "safe",
+   "expose": [
+    "id"
+   ],
+   "locked": {
+    "trashFile": false
+   }
+  },
+  {
+   "id": "transfer.torrent_files",
+   "tool": "torrent_files",
+   "summary": "Files inside a torrent and which are selected",
+   "permission": "safe",
+   "expose": [
+    "id"
+   ],
+   "output": {
+    "max_chars": 1500
+   }
+  },
+  {
+   "id": "transfer.torrent_select",
+   "tool": "choose_torrent_files",
+   "summary": "Choose which torrent files to download",
+   "permission": "safe",
+   "expose": [
+    "id",
+    "selected"
+   ]
+  },
+  {
+   "id": "transfer.networks",
+   "tool": "list_networks",
+   "summary": "Network interfaces (Wi-Fi, Ethernet, tethering) that downloads can use",
+   "permission": "safe",
+   "output": {
+    "rows": {
+     "path": "interfaces",
+     "fields": [
+      "id",
+      "kind",
+      "addresses.0.address"
+     ]
+    },
+    "max_chars": 1000
+   }
+  },
+  {
+   "id": "transfer.usage",
+   "tool": "get_network_usage",
+   "summary": "Data used per network in the current period",
+   "permission": "safe",
+   "output": {
+    "max_chars": 900
+   }
+  },
+  {
+   "id": "transfer.space",
+   "tool": "free_space",
+   "summary": "Free disk space for a folder",
+   "permission": "safe",
+   "expose": [
+    "dir"
+   ],
+   "paths": [
+    "dir"
+   ]
+  },
+  {
+   "id": "transfer.settings",
+   "tool": "get_settings",
+   "summary": "Current transfer settings: concurrency, limits, schedule, folders",
+   "permission": "safe",
+   "output": {
+    "pick": [
+     "downloadsAtOnce",
+     "uploadsAtOnce",
+     "speedLimit",
+     "uploadSpeedLimit",
+     "downloadDestination",
+     "downloadSchedule"
+    ],
+    "max_chars": 900
+   }
+  },
+  {
+   "id": "transfer.configure",
+   "tool": "update_settings",
+   "summary": "Change transfer settings (limits, concurrency, folders)",
+   "permission": "external",
+   "expose": [
+    "patch"
+   ],
+   "output": {
+    "max_chars": 800
+   }
+  }
+ ]
+}

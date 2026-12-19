@@ -1,0 +1,209 @@
+/* Cozy Room scene: transitions for poses, loops for ambient life. */
+.cozy {
+  overflow: visible;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.cozy g,
+.cozy text,
+.cozy path,
+.cozy circle,
+.cozy ellipse,
+.cozy rect {
+  transform-box: view-box;
+}
+
+/* Springy pose changes */
+.cz-pose {
+  transition: transform 0.75s cubic-bezier(0.34, 1.32, 0.5, 1), opacity 0.5s ease;
+}
+.cz-fade {
+  transition: opacity 0.35s ease;
+}
+
+/* breathing */
+.cz-breathe {
+  transform-origin: 245px 400px;
+  animation: cz-breathe 4.2s ease-in-out infinite;
+}
+.cozy[data-pose="sleep"] .cz-breathe {
+  animation-duration: 6s;
+}
+@keyframes cz-breathe {
+  50% {
+    transform: scale(1.012, 1.018);
+  }
+}
+
+/* blinking */
+.cz-blink {
+  transform-origin: 245px 233px;
+  animation: cz-blink 5.2s infinite;
+}
+@keyframes cz-blink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  95% { transform: scaleY(0.08); }
+}
+
+/* head bob to music */
+.cz-bob {
+  transform-origin: 245px 272px;
+  animation: cz-bob 0.92s ease-in-out infinite;
+}
+@keyframes cz-bob {
+  0%, 100% { transform: rotate(-4deg); }
+  50% { transform: rotate(4deg) translateY(1px); }
+}
+.cz-sleephead {
+  transform-origin: 245px 272px;
+  animation: cz-sleephead 6s ease-in-out infinite;
+}
+@keyframes cz-sleephead {
+  50% { transform: rotate(-1.5deg) translateY(1.5px); }
+}
+
+/* zzz + music notes */
+.cz-zzz text,
+.cz-notes text {
+  animation: cz-float 3s ease-in infinite;
+  opacity: 0;
+}
+@keyframes cz-float {
+  0% { opacity: 0; transform: translate(0, 6px) scale(0.8); }
+  25% { opacity: 1; }
+  100% { opacity: 0; transform: translate(14px, -26px) scale(1.1); }
+}
+
+/* phone buzz */
+.cz-buzz {
+  animation: cz-buzz 0.14s linear infinite;
+}
+.cz-buzz-soft {
+  animation: cz-buzz 0.2s linear 4;
+}
+@keyframes cz-buzz {
+  0%, 100% { transform: translate(0, 0) rotate(0); }
+  25% { transform: translate(-1.5px, 0) rotate(-3deg); }
+  75% { transform: translate(1.5px, 0) rotate(3deg); }
+}
+
+/* pop-in */
+.cz-pop {
+  animation: cz-pop 0.45s cubic-bezier(0.34, 1.6, 0.5, 1) both;
+}
+@keyframes cz-pop {
+  from { transform: scale(0); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+/* thinking / typing dots */
+.cz-dot {
+  animation: cz-dot 1s ease-in-out infinite;
+}
+@keyframes cz-dot {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.55; }
+  30% { transform: translateY(-5px); opacity: 1; }
+}
+.cz-think-wrap {
+  transform-origin: 330px 170px;
+  animation: cz-pop 0.5s cubic-bezier(0.34, 1.6, 0.5, 1) both, cz-hover 3s ease-in-out 0.5s infinite;
+}
+@keyframes cz-hover {
+  50% { transform: translateY(-4px); }
+}
+
+/* thumbs typing */
+.cz-thumb0 { animation: cz-tap 0.32s ease-in-out infinite; }
+.cz-thumb1 { animation: cz-tap 0.32s ease-in-out 0.16s infinite; }
+@keyframes cz-tap {
+  50% { transform: translateY(-3px); }
+}
+
+/* sent: paper plane + hearts */
+.cz-plane {
+  animation: cz-plane 1.4s cubic-bezier(0.3, 0.7, 0.4, 1) forwards;
+}
+@keyframes cz-plane {
+  0% { transform: translate(245px, 300px) scale(0.4) rotate(-10deg); opacity: 0; }
+  15% { opacity: 1; }
+  100% { transform: translate(470px, 110px) scale(1.2) rotate(8deg); opacity: 0; }
+}
+.cz-hearts path {
+  animation: cz-float 1.4s ease-out forwards;
+}
+
+/* ambient world */
+.cz-stars circle { animation: cz-twinkle 3.4s ease-in-out infinite; }
+.cz-stars circle:nth-last-child(-n + 2) { animation: none; }
+@keyframes cz-twinkle {
+  50% { opacity: 0.25; }
+}
+.cz-citylight { animation: cz-twinkle 7s ease-in-out infinite; }
+.cz-bulb { animation: cz-twinkle 3s ease-in-out infinite; }
+.cz-cloud { animation: cz-drift 38s linear infinite alternate; }
+.cz-cloud2 { animation-duration: 52s; animation-direction: alternate-reverse; }
+@keyframes cz-drift {
+  from { transform: translateX(-30px); }
+  to { transform: translateX(60px); }
+}
+.cz-rain line { animation: cz-rain 0.7s linear infinite; }
+@keyframes cz-rain {
+  from { transform: translate(0, -40px); }
+  to { transform: translate(-12px, 160px); }
+}
+.cz-snow circle { animation: cz-snow 6s linear infinite; }
+@keyframes cz-snow {
+  from { transform: translate(0, -60px); }
+  50% { transform: translate(6px, 40px); }
+  to { transform: translate(-4px, 150px); }
+}
+.cz-steam path {
+  animation: cz-steam 2.6s ease-in-out infinite;
+  opacity: 0;
+}
+@keyframes cz-steam {
+  0% { opacity: 0; transform: translateY(6px); }
+  40% { opacity: 0.8; }
+  100% { opacity: 0; transform: translateY(-14px); }
+}
+.cz-tail {
+  transform-origin: 552px 346px;
+  animation: cz-tail 3.6s ease-in-out infinite;
+}
+@keyframes cz-tail {
+  0%, 100% { transform: rotate(0); }
+  50% { transform: rotate(-14deg); }
+}
+.cz-catbody {
+  transform-origin: 524px 366px;
+  animation: cz-breathe 3.4s ease-in-out infinite;
+}
+.cz-curtain {
+  transform-origin: 470px 54px;
+  animation: cz-sway 9s ease-in-out infinite;
+}
+.cz-curtain2 {
+  transform-origin: 710px 54px;
+  animation-delay: -4s;
+}
+@keyframes cz-sway {
+  50% { transform: skewX(1.6deg); }
+}
+.cz-lampglow { animation: cz-glow 5s ease-in-out infinite; }
+@keyframes cz-glow {
+  50% { transform: scale(1.03); }
+}
+.cz-lampglow { transform-origin: 652px 345px; }
+
+/* Respect reduced motion: keep pose changes, stop loops. */
+.cozy[data-reduced="1"] *,
+.cozy[data-reduced="1"] {
+  animation-duration: 0.001s !important;
+  animation-iteration-count: 1 !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cozy * {
+    animation-iteration-count: 1 !important;
+  }
+}

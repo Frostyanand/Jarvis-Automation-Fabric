@@ -1,0 +1,159 @@
+{
+ "domain": "cli",
+ "module": "cli-bridge",
+ "capabilities": [
+  {
+   "id": "cli.status",
+   "tool": "cli_backends_status",
+   "summary": "Which official CLIs (claude, codex, agy) are installed and ready",
+   "permission": "safe",
+   "output": {
+    "max_chars": 900
+   }
+  },
+  {
+   "id": "cli.submit",
+   "tool": "submit_cli_task",
+   "summary": "Start a long engineering task on Claude Code, Codex or Antigravity (async, minutes to hours)",
+   "permission": "costly",
+   "expose": [
+    "backend",
+    "prompt",
+    "workspace",
+    "permission_mode",
+    "model",
+    "effort"
+   ],
+   "defaults": {
+    "permission_mode": "workspace"
+   },
+   "escalate": [
+    {
+     "when": {
+      "permission_mode": "elevated"
+     },
+     "permission": "external"
+    }
+   ],
+   "inject_skills": {
+    "prompt": [
+     "delegate-coding"
+    ]
+   },
+   "use_when": "large or multi-file engineering, deep debugging, work needing a frontier coding agent; not for small snippets you can write yourself",
+   "notes": [
+    "backend: claude = best general coding, codex = OpenAI Codex, agy = Google Antigravity.",
+    "workspace must be an absolute directory the task may edit; permission_mode 'workspace' confines edits to it, 'read_only' only inspects.",
+    "Returns a job id; the app tracks it and posts the result here when it finishes. Tell the user it is running."
+   ],
+   "examples": [
+    {
+     "user": "have Codex add dark mode to the app in C:\\code\\site",
+     "args": {
+      "backend": "codex",
+      "prompt": "Add a dark mode toggle ...",
+      "workspace": "C:\\code\\site"
+     }
+    }
+   ],
+   "output": {
+    "untrusted": true
+   },
+   "async": {
+    "mode": "poll",
+    "id_path": "job_id",
+    "poll": {
+     "capability": "cli.check",
+     "arg": "job_id"
+    },
+    "state_path": "status",
+    "done": [
+     "completed",
+     "succeeded",
+     "success",
+     "done"
+    ],
+    "failed": [
+     "failed",
+     "error",
+     "cancelled",
+     "canceled",
+     "timeout",
+     "timed_out"
+    ],
+    "result_path": "result_text",
+    "interval_s": 8,
+    "timeout_s": 14400,
+    "error_path": "error"
+   },
+   "paths": [
+    "workspace"
+   ]
+  },
+  {
+   "id": "cli.check",
+   "tool": "check_cli_task",
+   "summary": "Status and latest events of a CLI task",
+   "permission": "safe",
+   "expose": [
+    "job_id"
+   ],
+   "locked": {
+    "wait_sec": 0,
+    "limit": 12
+   },
+   "output": {
+    "untrusted": true,
+    "pick": [
+     "job_id",
+     "status",
+     "elapsed_sec",
+     "last_event_summary",
+     "error",
+     "result_text"
+    ],
+    "max_chars": 1800
+   }
+  },
+  {
+   "id": "cli.resume",
+   "tool": "resume_cli_task",
+   "summary": "Send a follow-up prompt into an earlier CLI task's session",
+   "permission": "costly",
+   "expose": [
+    "job_id",
+    "prompt"
+   ],
+   "output": {
+    "untrusted": true
+   }
+  },
+  {
+   "id": "cli.cancel",
+   "tool": "cancel_cli_task",
+   "summary": "Stop a running CLI task",
+   "permission": "safe",
+   "expose": [
+    "job_id"
+   ]
+  },
+  {
+   "id": "cli.list",
+   "tool": "list_cli_tasks",
+   "summary": "List CLI tasks, running and finished",
+   "permission": "safe",
+   "output": {
+    "rows": {
+     "path": "jobs",
+     "fields": [
+      "job_id",
+      "backend",
+      "status",
+      "elapsed_sec"
+     ]
+    },
+    "max_chars": 1200
+   }
+  }
+ ]
+}

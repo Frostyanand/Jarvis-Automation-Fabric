@@ -1,0 +1,847 @@
+{
+ "module": "plexo",
+ "generated_by": "app/scripts/registry-snapshot.mjs (tools/list of the module's own MCP server)",
+ "tools": [
+  {
+   "name": "list_networks",
+   "description": "List all active network interfaces (Wi-Fi, Ethernet, USB tethers, etc.), their IDs, IPv4/IPv6 addresses, OS device binding support, and same-subnet warnings.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+   }
+  },
+  {
+   "name": "get_network_usage",
+   "description": "Get bytes transferred per network interface in its configured data-limit calendar period.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+   }
+  },
+  {
+   "name": "reset_network_usage",
+   "description": "Reset tracked usage counter for a specific network interface ID.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "networkId": {
+      "type": "string",
+      "description": "Network interface ID from list_networks"
+     }
+    },
+    "required": [
+     "networkId"
+    ]
+   }
+  },
+  {
+   "name": "get_settings",
+   "description": "Read all Plexo global and per-network settings (concurrency, speed/upload limits, slow mode, schedule, destination folders, per-NIC proxies, data caps).",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+   }
+  },
+  {
+   "name": "update_settings",
+   "description": "Update any Plexo global or per-network setting (downloadsAtOnce, uploadsAtOnce, speedLimit, uploadSpeedLimit, slowMode, slowModeSpeed, destinationDir, defaultDestinationDir, downloadSchedule, networkPreferences including proxy/dataLimit/speedLimit/off/customName).",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "patch": {
+      "type": "object",
+      "propertyNames": {
+       "type": "string"
+      },
+      "additionalProperties": {},
+      "description": "Partial AppSettings object to merge"
+     }
+    },
+    "required": [
+     "patch"
+    ]
+   }
+  },
+  {
+   "name": "free_space",
+   "description": "Check free disk space in bytes for a target directory.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "dir": {
+      "description": "Directory path to check; defaults to configured downloads directory",
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "probe_download",
+   "description": "Probe a download target (HTTP/HTTPS URL, magnet link, .torrent path/URL, or .nzb path/URL) to inspect size, range support, suggested filename, or torrent/NZB file entries before starting.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "url": {
+      "type": "string",
+      "description": "URL, magnet link, or absolute path to .torrent / .nzb"
+     },
+     "headers": {
+      "type": "object",
+      "propertyNames": {
+       "type": "string"
+      },
+      "additionalProperties": {
+       "type": "string"
+      }
+     },
+     "referer": {
+      "type": "string"
+     },
+     "userAgent": {
+      "type": "string"
+     },
+     "cookies": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "value": {
+         "type": "string"
+        },
+        "domain": {
+         "type": "string"
+        },
+        "hostOnly": {
+         "type": "boolean"
+        },
+        "path": {
+         "type": "string"
+        },
+        "secure": {
+         "type": "boolean"
+        }
+       },
+       "required": [
+        "name",
+        "value",
+        "domain",
+        "hostOnly",
+        "path",
+        "secure"
+       ]
+      }
+     }
+    },
+    "required": [
+     "url"
+    ]
+   }
+  },
+  {
+   "name": "start_download",
+   "description": "Start an asynchronous multi-NIC download (HTTP/HTTPS, magnet, .torrent, .nzb, or telegram:<messageId>). Returns job ID immediately; poll progress with get_transfer_status or wait_for_transfer.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "url": {
+      "type": "string",
+      "description": "Download URL, magnet link, local .torrent/.nzb path, or telegram:<messageId>"
+     },
+     "destinationDir": {
+      "description": "Target directory; defaults to configured downloads dir",
+      "type": "string"
+     },
+     "fileName": {
+      "description": "Override destination file/folder name",
+      "type": "string"
+     },
+     "interfaceIds": {
+      "description": "Network interface IDs to combine; defaults to all enabled interfaces",
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "streamsPerNetwork": {
+      "description": "Parallel HTTP streams per NIC (1-32). Omit for Auto adaptive scaling.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 32
+     },
+     "headers": {
+      "description": "Custom HTTP request headers (e.g. Authorization)",
+      "type": "object",
+      "propertyNames": {
+       "type": "string"
+      },
+      "additionalProperties": {
+       "type": "string"
+      }
+     },
+     "referer": {
+      "type": "string"
+     },
+     "userAgent": {
+      "type": "string"
+     },
+     "cookies": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "value": {
+         "type": "string"
+        },
+        "domain": {
+         "type": "string"
+        },
+        "hostOnly": {
+         "type": "boolean"
+        },
+        "path": {
+         "type": "string"
+        },
+        "secure": {
+         "type": "boolean"
+        }
+       },
+       "required": [
+        "name",
+        "value",
+        "domain",
+        "hostOnly",
+        "path",
+        "secure"
+       ]
+      }
+     },
+     "selectedFiles": {
+      "description": "For torrents: 0-based file indexes to download",
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 9007199254740991
+      }
+     },
+     "customTrackers": {
+      "description": "For torrents: extra tracker URLs",
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "url"
+    ]
+   }
+  },
+  {
+   "name": "list_upload_providers",
+   "description": "List all supported upload providers (s3, huggingface, azure-blob, tus, chunked-put, kaggle, gdrive, gcs-resumable, dropbox, onedrive, github-release, single-stream) and whether each supports single-file vs multi-file multi-NIC aggregation.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+   }
+  },
+  {
+   "name": "probe_upload",
+   "description": "Inspect a local file or directory for upload, checking file counts, total bytes, whether multi-NIC aggregation applies for the chosen provider, and recommended partSizeBytes.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "sourcePath": {
+      "type": "string",
+      "description": "Absolute path to local file or directory"
+     },
+     "provider": {
+      "type": "string",
+      "enum": [
+       "s3",
+       "huggingface",
+       "azure-blob",
+       "tus",
+       "chunked-put",
+       "kaggle",
+       "gdrive",
+       "gcs-resumable",
+       "dropbox",
+       "onedrive",
+       "github-release",
+       "single-stream"
+      ]
+     },
+     "files": {
+      "description": "Optional subset of relative/absolute file paths if sourcePath is a directory",
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "partSizeBytes": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+     }
+    },
+    "required": [
+     "sourcePath",
+     "provider"
+    ]
+   }
+  },
+  {
+   "name": "start_upload",
+   "description": "Start an asynchronous multi-NIC upload (single file or directory batch) to any supported provider (s3, huggingface, azure-blob, tus, chunked-put, kaggle, gdrive, gcs-resumable, dropbox, onedrive, github-release, single-stream). Returns job ID immediately for polling.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "sourcePath": {
+      "type": "string",
+      "description": "Absolute path to local file or directory"
+     },
+     "provider": {
+      "type": "string",
+      "enum": [
+       "s3",
+       "huggingface",
+       "azure-blob",
+       "tus",
+       "chunked-put",
+       "kaggle",
+       "gdrive",
+       "gcs-resumable",
+       "dropbox",
+       "onedrive",
+       "github-release",
+       "single-stream"
+      ]
+     },
+     "providerConfig": {
+      "type": "object",
+      "propertyNames": {
+       "type": "string"
+      },
+      "additionalProperties": {},
+      "description": "Provider-specific config (credentials/tokens, bucket/key, repoId, datasetSlug, folderId, url, etc.)"
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "interfaceIds": {
+      "description": "Network interface IDs to use; defaults to all enabled NICs",
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "streamsPerNetwork": {
+      "description": "Parallel upload streams per NIC for parallel-part providers",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 32
+     },
+     "partSizeBytes": {
+      "description": "Chunk/part size in bytes",
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+     },
+     "concurrency": {
+      "description": "Concurrent file uploads for multi-file directory batches",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 32
+     },
+     "headers": {
+      "type": "object",
+      "propertyNames": {
+       "type": "string"
+      },
+      "additionalProperties": {
+       "type": "string"
+      }
+     },
+     "title": {
+      "description": "Friendly job name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "sourcePath",
+     "provider",
+     "providerConfig"
+    ]
+   }
+  },
+  {
+   "name": "list_transfers",
+   "description": "List all active and queued downloads and uploads with live progress, speed, and per-NIC metrics.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "direction": {
+      "type": "string",
+      "enum": [
+       "download",
+       "upload"
+      ]
+     },
+     "status": {
+      "type": "string"
+     },
+     "includeStreams": {
+      "type": "boolean"
+     }
+    }
+   }
+  },
+  {
+   "name": "get_transfer_status",
+   "description": "Poll live status, progressPct, bytesTransferred, totalBytes, speedBytesPerSec, peakSpeedBytesPerSec, ETA, Core lease ID, and per-NIC breakdown for any download or upload (active or completed).",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Transfer ID returned by start_download or start_upload"
+     },
+     "includeStreams": {
+      "description": "Include per-stream / per-peer breakdown",
+      "type": "boolean"
+     },
+     "includeUnits": {
+      "description": "Include per-block / per-piece map",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  },
+  {
+   "name": "wait_for_transfer",
+   "description": "Poll a transfer internally until it reaches a terminal state (completed, error, cancelled, paused) or timeoutSeconds elapses, returning the latest TransferSnapshot.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "timeoutSeconds": {
+      "description": "Default 30s",
+      "type": "number",
+      "minimum": 1,
+      "maximum": 300
+     },
+     "pollIntervalMs": {
+      "description": "Default 1000ms",
+      "type": "integer",
+      "minimum": 200,
+      "maximum": 10000
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  },
+  {
+   "name": "pause_transfer",
+   "description": "Pause an active or queued download/upload cleanly (preserving resumable state).",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  },
+  {
+   "name": "resume_transfer",
+   "description": "Resume a paused or failed transfer from its saved checkpoint.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  },
+  {
+   "name": "cancel_transfer",
+   "description": "Cancel a running or queued transfer.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  },
+  {
+   "name": "remove_transfer",
+   "description": "Remove a transfer from queue/history, optionally deleting the downloaded file.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "trashFile": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  },
+  {
+   "name": "set_transfer_network",
+   "description": "Enable or disable a specific network interface mid-transfer without stopping it.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "networkId": {
+      "type": "string"
+     },
+     "enabled": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "id",
+     "networkId",
+     "enabled"
+    ]
+   }
+  },
+  {
+   "name": "reorder_queue",
+   "description": "Move a queued transfer to front (start-next) or earlier/later (-1 / 1).",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "start-next",
+       "move"
+      ]
+     },
+     "by": {
+      "anyOf": [
+       {
+        "type": "number",
+        "const": -1
+       },
+       {
+        "type": "number",
+        "const": 1
+       }
+      ]
+     }
+    },
+    "required": [
+     "id",
+     "action"
+    ]
+   }
+  },
+  {
+   "name": "relink_download",
+   "description": "Replace an expired/broken HTTP download URL while keeping already-downloaded bytes.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "url": {
+      "type": "string"
+     },
+     "force": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "id",
+     "url"
+    ]
+   }
+  },
+  {
+   "name": "torrent_files",
+   "description": "List files inside a torrent download and whether each is selected.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  },
+  {
+   "name": "choose_torrent_files",
+   "description": "Select which file indexes of a torrent download should be fetched.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "selected": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 9007199254740991
+      }
+     }
+    },
+    "required": [
+     "id",
+     "selected"
+    ]
+   }
+  },
+  {
+   "name": "torrent_trackers",
+   "description": "Get default and custom trackers for a torrent download.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  },
+  {
+   "name": "add_torrent_trackers",
+   "description": "Add custom tracker announce URLs to a torrent download.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "trackers": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "id",
+     "trackers"
+    ]
+   }
+  },
+  {
+   "name": "list_history",
+   "description": "List completed download and upload history.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+   }
+  },
+  {
+   "name": "clear_history",
+   "description": "Clear saved download and upload history (files on disk remain untouched).",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+   }
+  },
+  {
+   "name": "usenet_config",
+   "description": "Get, configure, or test Usenet primary/backup news servers for NZB downloads.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "get",
+       "save-server",
+       "save-backup",
+       "delete-backup",
+       "test"
+      ]
+     },
+     "server": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "host": {
+        "type": "string"
+       },
+       "port": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535
+       },
+       "tls": {
+        "type": "boolean"
+       },
+       "username": {
+        "type": "string"
+       },
+       "connections": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+       },
+       "password": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "host",
+       "port",
+       "tls",
+       "username",
+       "connections"
+      ]
+     },
+     "backup": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "action"
+    ]
+   }
+  },
+  {
+   "name": "telegram_control",
+   "description": "Manage Telegram Saved Messages authentication and list media items for download.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "state",
+       "login",
+       "qr-login",
+       "code",
+       "password",
+       "logout",
+       "list-media"
+      ]
+     },
+     "apiId": {
+      "type": "integer",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+     },
+     "apiHash": {
+      "type": "string"
+     },
+     "phone": {
+      "type": "string"
+     },
+     "code": {
+      "type": "string"
+     },
+     "password": {
+      "type": "string"
+     },
+     "offsetId": {
+      "type": "integer",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+     },
+     "limit": {
+      "type": "integer",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+     }
+    },
+    "required": [
+     "action"
+    ]
+   }
+  },
+  {
+   "name": "shutdown_daemon",
+   "description": "Gracefully pause/checkpoint any active transfers, release Core leases, and stop the plexo daemon.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+   }
+  }
+ ]
+}

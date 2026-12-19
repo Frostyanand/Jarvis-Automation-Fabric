@@ -1,0 +1,327 @@
+{
+ "domain": "code",
+ "module": "agentic-dev-kit",
+ "capabilities": [
+  {
+   "id": "code.status",
+   "tool": "portable_status",
+   "summary": "Dev-kit readiness: binaries, local models, ports",
+   "permission": "safe",
+   "output": {
+    "pick": [
+     "ok",
+     "jarvis_mode",
+     "core_online",
+     "ollama_ready",
+     "models_ready"
+    ],
+    "max_chars": 600
+   }
+  },
+  {
+   "id": "code.run_task",
+   "tool": "run_agent_task",
+   "summary": "Give a bounded coding, testing or bug-fix task to the sandboxed coding agent (default agent, cloud models; blocks until done, minutes)",
+   "permission": "costly",
+   "expose": [
+    "goal",
+    "workspace"
+   ],
+   "escalate": [],
+   "inject_skills": {
+    "goal": [
+     "delegate-coding"
+    ]
+   },
+   "use_when": "the user asks for a coding agent, or for well-scoped coding, test-writing, QA or bug-fixing",
+   "notes": [
+    "Runs on the pooled cloud router (the GPU stays with me). Omit workspace to get a fresh sandbox folder; only pass workspace when the user named a project folder.",
+    "Result is a structured report; summarize it, do not paste it."
+   ],
+   "output": {
+    "untrusted": true,
+    "pick": [
+     "ok",
+     "task_id",
+     "backend",
+     "model",
+     "exit_code",
+     "timed_out",
+     "elapsed_ms",
+     "created_files",
+     "modified_files",
+     "workspace",
+     "error"
+    ],
+    "max_chars": 1200
+   },
+   "async": {
+    "mode": "background",
+    "timeout_s": 3600
+   },
+   "locked": {
+    "backend": "cloud"
+   },
+   "paths": [
+    "workspace"
+   ]
+  },
+  {
+   "id": "code.run_task_local",
+   "tool": "run_agent_task",
+   "summary": "ONLY if the user says local or offline: the same agent on a local model (pauses my own model while it runs)",
+   "permission": "costly",
+   "expose": [
+    "goal",
+    "workspace",
+    "model"
+   ],
+   "escalate": [],
+   "inject_skills": {
+    "goal": [
+     "delegate-coding"
+    ]
+   },
+   "use_when": "only when the user explicitly asks for local or offline coding",
+   "notes": [
+    "This loads a local coding model and pauses my own model while it runs. Use code.run_task unless the user asked for local."
+   ],
+   "output": {
+    "untrusted": true,
+    "pick": [
+     "ok",
+     "task_id",
+     "backend",
+     "model",
+     "exit_code",
+     "timed_out",
+     "elapsed_ms",
+     "created_files",
+     "modified_files",
+     "workspace",
+     "error"
+    ],
+    "max_chars": 1200
+   },
+   "async": {
+    "mode": "background",
+    "timeout_s": 3600
+   },
+   "locked": {
+    "backend": "local"
+   },
+   "paths": [
+    "workspace"
+   ]
+  },
+  {
+   "id": "code.inspect",
+   "tool": "inspect_task_result",
+   "summary": "Read the report and artifacts of a finished or running coding task",
+   "permission": "safe",
+   "expose": [
+    "task_id",
+    "workspace"
+   ],
+   "output": {
+    "untrusted": true,
+    "pick": [
+     "ok",
+     "task_id",
+     "exit_code",
+     "created_files",
+     "modified_files",
+     "workspace",
+     "error"
+    ],
+    "max_chars": 1200
+   },
+   "paths": [
+    "workspace"
+   ]
+  },
+  {
+   "id": "code.run_command",
+   "tool": "run_safe_command",
+   "summary": "Run a shell command inside a workspace (destructive and external-write commands are blocked)",
+   "permission": "costly",
+   "expose": [
+    "workspace",
+    "command",
+    "powershell",
+    "timeout_sec"
+   ],
+   "output": {
+    "untrusted": true,
+    "max_chars": 2000
+   },
+   "paths": [
+    "workspace"
+   ]
+  },
+  {
+   "id": "code.read_file",
+   "tool": "read_external",
+   "summary": "Read a text file anywhere on the machine (read-only)",
+   "permission": "safe",
+   "expose": [
+    "path",
+    "start_line",
+    "end_line"
+   ],
+   "output": {
+    "untrusted": true,
+    "max_chars": 3000
+   },
+   "paths": [
+    "path"
+   ]
+  },
+  {
+   "id": "code.find_files",
+   "tool": "find_external",
+   "summary": "Find files by glob under a folder (read-only)",
+   "permission": "safe",
+   "expose": [
+    "root",
+    "pattern",
+    "max_results"
+   ],
+   "output": {
+    "untrusted": true,
+    "max_chars": 1500
+   },
+   "paths": [
+    "root"
+   ]
+  },
+  {
+   "id": "code.copy_in",
+   "tool": "copy_to_workspace",
+   "summary": "Copy a host file into a project workspace",
+   "permission": "costly",
+   "expose": [
+    "workspace",
+    "src",
+    "dest"
+   ],
+   "paths": [
+    "workspace",
+    "src",
+    "dest"
+   ]
+  },
+  {
+   "id": "code.models",
+   "tool": "list_models",
+   "summary": "Local models available for coding agents",
+   "permission": "safe",
+   "output": {
+    "rows": {
+     "path": "models",
+     "fields": [
+      "tag",
+      "domain",
+      "format"
+     ]
+    },
+    "max_chars": 1200
+   }
+  },
+  {
+   "id": "qa.server",
+   "tool": "qa_env_control",
+   "summary": "Start, check, read logs of or stop a dev server for a workspace",
+   "permission": "costly",
+   "expose": [
+    "workspace",
+    "action",
+    "cmd",
+    "port",
+    "health_path"
+   ],
+   "output": {
+    "untrusted": true,
+    "max_chars": 1500
+   },
+   "paths": [
+    "workspace"
+   ]
+  },
+  {
+   "id": "qa.api",
+   "tool": "qa_api_call",
+   "summary": "Send one HTTP request to an app under test (auth tokens handled per project)",
+   "permission": "costly",
+   "expose": [
+    "workspace",
+    "method",
+    "url",
+    "body_json",
+    "login_role"
+   ],
+   "output": {
+    "untrusted": true,
+    "max_chars": 1500
+   },
+   "paths": [
+    "workspace"
+   ]
+  },
+  {
+   "id": "qa.api_suite",
+   "tool": "qa_api_suite",
+   "summary": "Run all saved API test cases against a base URL",
+   "permission": "costly",
+   "expose": [
+    "workspace",
+    "base_url"
+   ],
+   "output": {
+    "untrusted": true,
+    "max_chars": 1800
+   },
+   "paths": [
+    "workspace"
+   ]
+  },
+  {
+   "id": "qa.browser",
+   "tool": "qa_browser_cmd",
+   "summary": "Headless browser QA: open, snapshot, click, fill, read console errors",
+   "permission": "costly",
+   "expose": [
+    "workspace",
+    "args",
+    "timeout_sec"
+   ],
+   "output": {
+    "untrusted": true,
+    "max_chars": 2000
+   },
+   "paths": [
+    "workspace"
+   ]
+  },
+  {
+   "id": "qa.db",
+   "tool": "qa_db_op",
+   "summary": "Manage per-project QA state: test accounts, fixtures, run logs",
+   "permission": "costly",
+   "expose": [
+    "workspace",
+    "action",
+    "role",
+    "email",
+    "username"
+   ],
+   "output": {
+    "untrusted": true,
+    "max_chars": 1500
+   },
+   "paths": [
+    "workspace"
+   ]
+  }
+ ]
+}

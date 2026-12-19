@@ -1,0 +1,863 @@
+{
+ "module": "agentic-dev-kit",
+ "generated_by": "app/scripts/registry-snapshot.mjs (tools/list of the module's own MCP server)",
+ "tools": [
+  {
+   "name": "portable_status",
+   "description": "Inspect Portable Agentic Dev Kit readiness: binaries, local Ollama/proxy ports (11435/11436), downloaded models, browser executable, and optional workspace QA state.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "workspace": {
+      "type": "string",
+      "description": "Optional project workspace directory to inspect its qa.db and qa-env server state."
+     }
+    }
+   }
+  },
+  {
+   "name": "read_external",
+   "description": "Read-only bounded inspection of any host file outside the workspace via safe-shell read-external.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "Absolute or kit-relative path to a readable text file."
+     },
+     "start_line": {
+      "type": "integer",
+      "description": "1-based start line (default 1)."
+     },
+     "end_line": {
+      "type": "integer",
+      "description": "1-based inclusive end line (default 200)."
+     }
+    },
+    "required": [
+     "path"
+    ]
+   }
+  },
+  {
+   "name": "find_external",
+   "description": "Read-only file discovery across a host directory using a glob pattern via safe-shell find-external.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "root": {
+      "type": "string",
+      "description": "Root directory to search."
+     },
+     "pattern": {
+      "type": "string",
+      "description": "Glob pattern such as *.py, *config*, *.json."
+     },
+     "max_results": {
+      "type": "integer",
+      "description": "Maximum matches to return (default 50)."
+     }
+    },
+    "required": [
+     "root",
+     "pattern"
+    ]
+   }
+  },
+  {
+   "name": "copy_to_workspace",
+   "description": "Safely copy a read-only external file into a project workspace (enforcing destination path stays inside workspace).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "workspace": {
+      "type": "string",
+      "description": "Target workspace directory."
+     },
+     "src": {
+      "type": "string",
+      "description": "External source file path."
+     },
+     "dest": {
+      "type": "string",
+      "description": "Relative destination path inside workspace."
+     }
+    },
+    "required": [
+     "workspace",
+     "src",
+     "dest"
+    ]
+   }
+  },
+  {
+   "name": "run_safe_command",
+   "description": "Execute a shell command locked inside workspace with destructive-command and external-write bans enforced by safe-shell.exe.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "workspace": {
+      "type": "string",
+      "description": "Working directory to execute inside."
+     },
+     "command": {
+      "type": "string",
+      "description": "Command string to run (cmd.exe by default, or PowerShell if powershell=true)."
+     },
+     "powershell": {
+      "type": "boolean",
+      "description": "Use PowerShell instead of cmd.exe (default false)."
+     },
+     "timeout_sec": {
+      "type": "integer",
+      "description": "Execution timeout in seconds (default 60)."
+     }
+    },
+    "required": [
+     "workspace",
+     "command"
+    ]
+   }
+  },
+  {
+   "name": "qa_env_control",
+   "description": "Manage non-blocking local dev server processes scoped to a workspace (start, status, logs, stop) via qa-env.exe.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "workspace": {
+      "type": "string",
+      "description": "Workspace directory where server code lives."
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "start",
+       "status",
+       "logs",
+       "stop"
+      ],
+      "description": "Lifecycle action."
+     },
+     "cmd": {
+      "type": "string",
+      "description": "Command to start server (required for action=start)."
+     },
+     "port": {
+      "type": "integer",
+      "description": "TCP port the server listens on (required for action=start)."
+     },
+     "health_path": {
+      "type": "string",
+      "description": "HTTP health path to probe on start (default '/')."
+     },
+     "wait_sec": {
+      "type": "integer",
+      "description": "Startup readiness timeout in seconds (default 20)."
+     },
+     "tail": {
+      "type": "integer",
+      "description": "Number of log lines to return for action=logs (default 60)."
+     },
+     "errors_only": {
+      "type": "boolean",
+      "description": "Filter logs to error/traceback lines only (default false)."
+     }
+    },
+    "required": [
+     "workspace",
+     "action"
+    ]
+   }
+  },
+  {
+   "name": "qa_api_call",
+   "description": "Send a REST/HTTP request through qa-api.exe with per-project SQLite auth tokens, Base64-safe JSON bodies, and status/substring assertions.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "workspace": {
+      "type": "string",
+      "description": "Workspace directory for shared qa.db token store."
+     },
+     "method": {
+      "type": "string",
+      "description": "HTTP method (GET, POST, PUT, PATCH, DELETE)."
+     },
+     "url": {
+      "type": "string",
+      "description": "Target URL (e.g., http://127.0.0.1:18950/api/tasks)."
+     },
+     "body_json": {
+      "type": "string",
+      "description": "Optional JSON request payload."
+     },
+     "headers": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Optional HTTP headers in 'Key: Value' format."
+     },
+     "login_role": {
+      "type": "string",
+      "description": "Synthesize login JSON body from qa.db account for this role."
+     },
+     "role": {
+      "type": "string",
+      "description": "Attach saved Bearer token for this role from qa.db."
+     },
+     "save_token_role": {
+      "type": "string",
+      "description": "Extract token from JSON response and persist for this role."
+     },
+     "expect_status": {
+      "type": "integer",
+      "description": "Expected HTTP status code."
+     },
+     "expect_contains": {
+      "type": "string",
+      "description": "Expected substring in response body."
+     }
+    },
+    "required": [
+     "workspace",
+     "method",
+     "url"
+    ]
+   }
+  },
+  {
+   "name": "qa_api_suite",
+   "description": "Run all saved REST API test cases stored in workspace's qa.db against base_url and record the run in qa_runs.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "workspace": {
+      "type": "string",
+      "description": "Workspace directory whose qa.db holds api_cases."
+     },
+     "base_url": {
+      "type": "string",
+      "description": "Base URL of running app (e.g., http://127.0.0.1:18950)."
+     }
+    },
+    "required": [
+     "workspace",
+     "base_url"
+    ]
+   }
+  },
+  {
+   "name": "qa_db_op",
+   "description": "Manage per-project SQLite QA state (test accounts, fixtures, API cases, QA run logs, SQL queries) in workspace's qa.db via qa-db.exe.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "workspace": {
+      "type": "string",
+      "description": "Workspace directory whose qa.db is targeted."
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "init",
+       "set-account",
+       "get-account",
+       "list-accounts",
+       "set-fixture",
+       "get-fixture",
+       "add-api-case",
+       "log-run",
+       "query"
+      ],
+      "description": "SQLite QA operation."
+     },
+     "role": {
+      "type": "string",
+      "description": "Account role (set-account, get-account, add-api-case)."
+     },
+     "email": {
+      "type": "string",
+      "description": "Account email (set-account)."
+     },
+     "password": {
+      "type": "string",
+      "description": "Account password (set-account)."
+     },
+     "username": {
+      "type": "string",
+      "description": "Optional username (set-account)."
+     },
+     "login_url": {
+      "type": "string",
+      "description": "Optional login URL (set-account)."
+     },
+     "notes": {
+      "type": "string",
+      "description": "Optional notes (set-account, set-fixture)."
+     },
+     "name": {
+      "type": "string",
+      "description": "Fixture or API case name."
+     },
+     "category": {
+      "type": "string",
+      "description": "Fixture category (set-fixture)."
+     },
+     "json_data": {
+      "type": "string",
+      "description": "JSON string for set-fixture or request body for add-api-case."
+     },
+     "method": {
+      "type": "string",
+      "description": "HTTP method for add-api-case."
+     },
+     "path": {
+      "type": "string",
+      "description": "Endpoint path for add-api-case (e.g., /api/tasks)."
+     },
+     "expect_status": {
+      "type": "integer",
+      "description": "Expected HTTP status for add-api-case."
+     },
+     "expect_contains": {
+      "type": "string",
+      "description": "Expected substring for add-api-case."
+     },
+     "run_type": {
+      "type": "string",
+      "description": "Run type for log-run (e.g., browser, unit, api)."
+     },
+     "target": {
+      "type": "string",
+      "description": "Target URL/suite for log-run."
+     },
+     "passed": {
+      "type": "integer",
+      "description": "Passed count for log-run."
+     },
+     "total": {
+      "type": "integer",
+      "description": "Total count for log-run."
+     },
+     "summary": {
+      "type": "string",
+      "description": "Summary text for log-run."
+     },
+     "sql": {
+      "type": "string",
+      "description": "SELECT SQL query for action=query."
+     }
+    },
+    "required": [
+     "workspace",
+     "action"
+    ]
+   }
+  },
+  {
+   "name": "qa_browser_cmd",
+   "description": "Run fast headless Chromium/Edge QA via agent-browser.exe (open, snapshot -i, fill, click, eval, errors, console, network, batch, close).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "workspace": {
+      "type": "string",
+      "description": "Workspace directory context."
+     },
+     "args": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Arguments passed directly to agent-browser.exe, e.g. [\"open\", \"http://127.0.0.1:18950/\"] or [\"snapshot\", \"-i\"]."
+     },
+     "timeout_sec": {
+      "type": "integer",
+      "description": "Timeout in seconds (default 60)."
+     }
+    },
+    "required": [
+     "workspace",
+     "args"
+    ]
+   }
+  },
+  {
+   "name": "list_models",
+   "description": "List available local models from Jarvis Core (models/ index) and/or standalone portable kit manifests, enriched with domain, size, estimated VRAM, uncensored status, and -think variant tags for routing.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {}
+   }
+  },
+  {
+   "name": "run_agent_task",
+   "description": "Delegate a bounded autonomous coding, testing, QA, or bug-fixing task via OpenCode or isolated Claude Code inside a sandboxed workspace. Supports local Core-leased Ollama models (backend='local', opencode), Cloud Dual Router / Fixed API key (backend='cloud', harness='opencode'|'claude_code'|'auto'), or automatic selection (backend='auto'). Returns a structured execution report.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "goal": {
+      "type": "string",
+      "description": "Clear task instructions or /plan-task /qa /tdd-fullstack workflow goal."
+     },
+     "task_id": {
+      "type": "string",
+      "description": "Optional task identifier (auto-generated if omitted). Used to isolate workspace/meta/tmp under workspaces/agentic-dev-kit/<task_id>/."
+     },
+     "workspace": {
+      "type": "string",
+      "description": "Optional workspace directory. Omit or pass 'auto' in Jarvis mode to automatically provision workspaces/agentic-dev-kit/<task_id>/work/."
+     },
+     "backend": {
+      "type": "string",
+      "enum": [
+       "local",
+       "cloud",
+       "auto"
+      ],
+      "description": "Execution backend: 'local' (default, local Ollama via Core/Standalone), 'cloud' (headless via Dual Cloud Router or Fixed Key in api_config.json), or 'auto' (prefers cloud when configured/available, else local)."
+     },
+     "harness": {
+      "type": "string",
+      "enum": [
+       "opencode",
+       "claude_code",
+       "auto"
+      ],
+      "description": "Coding harness for cloud tasks: 'opencode' (default), 'claude_code' (isolated Anthropic Messages harness), or 'auto' (prefers claude_code when installed in cloud mode). Local 6GB VRAM tasks stay on 'opencode'."
+     },
+     "router_engine": {
+      "type": "string",
+      "enum": [
+       "builtin",
+       "freellmapi",
+       "auto"
+      ],
+      "description": "When backend uses cloud router mode: 'builtin' | 'freellmapi' | 'auto'."
+     },
+     "model": {
+      "type": "string",
+      "description": "For backend='local': model tag from list_models (default 'qwen3.5:9b'). For backend='cloud': optional route/tier/model (e.g. 'route/coding', 'freellmapi/auto:smart', tier ID, or omit for smart coding default)."
+     },
+     "use_core": {
+      "type": "string",
+      "enum": [
+       "auto",
+       "core",
+       "standalone"
+      ],
+      "description": "Runtime provider mode for local backend: 'auto' (default, uses Core if available), 'core', or 'standalone'."
+     },
+     "runtime_preference": {
+      "type": "string",
+      "enum": [
+       "auto",
+       "gpu",
+       "gpu_cpu_offload",
+       "cpu_ram",
+       "wait"
+      ],
+      "description": "Intelligent runtime allocation preference for local backend: 'auto' (default: gpu -> gpu_cpu_offload -> cpu_ram), 'gpu', 'gpu_cpu_offload', 'cpu_ram', or 'wait'."
+     },
+     "wait_timeout_sec": {
+      "type": "integer",
+      "description": "Seconds to wait for GPU if runtime_preference='wait' before falling back to cpu_ram (default 30)."
+     },
+     "context_files": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Optional external or workspace file paths for read-only context reference."
+     },
+     "timeout_sec": {
+      "type": "integer",
+      "description": "Hard timeout in seconds (default 300, max 1800)."
+     },
+     "keep_warm": {
+      "type": "boolean",
+      "description": "Keep leased local model/proxy warm after completion (default false in Core mode to return VRAM to Master, true in standalone mode)."
+     }
+    },
+    "required": [
+     "goal"
+    ]
+   }
+  },
+  {
+   "name": "inspect_task_result",
+   "description": "Inspect the saved task_report.json, workspace files, and PLAN/TASKS/NOTES artifacts for a completed or in-progress task_id or workspace without invoking an LLM.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "task_id": {
+      "type": "string",
+      "description": "Task ID under workspaces/agentic-dev-kit/<task_id>/."
+     },
+     "workspace": {
+      "type": "string",
+      "description": "Optional explicit workspace directory path."
+     }
+    }
+   }
+  },
+  {
+   "name": "portable_stop",
+   "description": "Cleanly stop portable Ollama (11435), Tool Proxy, any tracked qa-env dev servers, lingering agent-browser processes, and release active agentic-dev-kit leases on Jarvis Core.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {}
+   }
+  },
+  {
+   "name": "web_search",
+   "description": "Search the live web through the Jarvis research-engine module (multi-engine metasearch with key pools; woken via Core). Falls back to a built-in zero-key DuckDuckGo/Bing search when research-engine is unavailable.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "Search query string."
+     },
+     "max_results": {
+      "type": "integer",
+      "description": "Maximum number of search results to return (default 8, max 15)."
+     }
+    },
+    "required": [
+     "query"
+    ]
+   }
+  },
+  {
+   "name": "web_fetch",
+   "description": "Fetch a web page or API doc URL and extract clean readable text/markdown (supports Firecrawl key if configured, plus built-in HTML-to-text extraction with offset pagination).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "url": {
+      "type": "string",
+      "description": "HTTP/HTTPS URL to fetch."
+     },
+     "max_chars": {
+      "type": "integer",
+      "description": "Maximum characters to return (default 16000)."
+     },
+     "offset": {
+      "type": "integer",
+      "description": "Character offset for paginating long pages (default 0)."
+     }
+    },
+    "required": [
+     "url"
+    ]
+   }
+  },
+  {
+   "name": "deep_web_research",
+   "description": "Deep web research via the Jarvis research-engine module: plans sub-questions, researches them in parallel across many sites, and returns a cited report with verified citations (can take several minutes). Falls back to a simple built-in multi-query search + fetch when research-engine is unavailable.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "topic": {
+      "type": "string",
+      "description": "Main research topic or question."
+     },
+     "queries": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Optional list of specific search queries (1-4 queries). If omitted, searches topic directly."
+     },
+     "max_pages": {
+      "type": "integer",
+      "description": "Maximum top pages to fetch & extract (default 5, max 8)."
+     },
+     "max_chars_per_page": {
+      "type": "integer",
+      "description": "Max extracted chars per fetched page (default 8000)."
+     }
+    },
+    "required": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "name": "route_list_endpoints",
+   "description": "List all built-in and custom routing endpoints, slugs, supported modalities, latency stats, and health.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {}
+   }
+  },
+  {
+   "name": "route_chat",
+   "description": "Route a general conversational or multimodal chat request through the Chat list.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "prompt": {
+      "type": "string",
+      "description": "User prompt text (alternative to messages)."
+     },
+     "system": {
+      "type": "string",
+      "description": "Optional system prompt."
+     },
+     "messages": {
+      "type": "array",
+      "description": "OpenAI-style message objects (supports multimodal image_url, input_audio, file/document parts)."
+     },
+     "attachments": {
+      "type": "array",
+      "description": "Optional attachments [{type:'image'|'document'|'audio'|'video', data, mime_type, url, filename}]."
+     },
+     "complexity": {
+      "type": "string",
+      "description": "Optional task complexity tier: low | medium | high | xhigh (xhigh prefers thinking models)."
+     },
+     "preferred_model": {
+      "type": "string",
+      "description": "Optional preferred model ID or club name; tries all keys serving it then falls back."
+     }
+    }
+   }
+  },
+  {
+   "name": "route_coding",
+   "description": "Route a coding, architecture, or debugging request through the Coding list (supports complexity, preferred_model, and image/document attachments).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "prompt": {
+      "type": "string",
+      "description": "User prompt text (alternative to messages)."
+     },
+     "system": {
+      "type": "string",
+      "description": "Optional system prompt."
+     },
+     "messages": {
+      "type": "array",
+      "description": "OpenAI-style message objects (supports multimodal image_url, input_audio, file/document parts)."
+     },
+     "attachments": {
+      "type": "array",
+      "description": "Optional attachments [{type:'image'|'document'|'audio'|'video', data, mime_type, url, filename}]."
+     },
+     "complexity": {
+      "type": "string",
+      "description": "Optional task complexity tier: low | medium | high | xhigh (xhigh prefers thinking models)."
+     },
+     "preferred_model": {
+      "type": "string",
+      "description": "Optional preferred model ID or club name; tries all keys serving it then falls back."
+     }
+    }
+   }
+  },
+  {
+   "name": "route_embeddings",
+   "description": "Generate embedding vectors using the Embeddings routing list.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "input": {
+      "type": "string",
+      "description": "Input text or array of strings to embed."
+     },
+     "preferred_model": {
+      "type": "string",
+      "description": "Optional preferred embeddings model."
+     }
+    },
+    "required": [
+     "input"
+    ]
+   }
+  },
+  {
+   "name": "route_rerank",
+   "description": "Rerank candidate documents against a search query using the Rerank routing list.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "Search query to score documents against."
+     },
+     "documents": {
+      "type": "array",
+      "description": "List of document strings to rerank."
+     },
+     "top_n": {
+      "type": "integer",
+      "description": "Optional maximum number of top results to return."
+     },
+     "preferred_model": {
+      "type": "string",
+      "description": "Optional preferred rerank model."
+     }
+    },
+    "required": [
+     "query",
+     "documents"
+    ]
+   }
+  },
+  {
+   "name": "route_audio",
+   "description": "Route an audio workload (task='tts' for speech synthesis or task='transcription' with audio_base64/audio_path for transcription).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "task": {
+      "type": "string",
+      "description": "tts | transcription"
+     },
+     "input": {
+      "type": "string",
+      "description": "Text to synthesize (when task='tts')."
+     },
+     "voice": {
+      "type": "string",
+      "description": "Optional voice name (when task='tts')."
+     },
+     "output_path": {
+      "type": "string",
+      "description": "Optional file path to save generated TTS audio."
+     },
+     "audio_base64": {
+      "type": "string",
+      "description": "Base64 audio bytes (for transcription)."
+     },
+     "audio_path": {
+      "type": "string",
+      "description": "Local file path to audio clip (for transcription)."
+     },
+     "filename": {
+      "type": "string",
+      "description": "Optional audio filename/extension (e.g. clip.wav)."
+     },
+     "preferred_model": {
+      "type": "string",
+      "description": "Optional preferred audio model."
+     }
+    }
+   }
+  },
+  {
+   "name": "route_fusion",
+   "description": "Fan out a prompt to k (2-5, default 3) distinct top models in parallel and synthesize the strongest combined response.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "prompt": {
+      "type": "string",
+      "description": "Prompt text to synthesize across models."
+     },
+     "system": {
+      "type": "string",
+      "description": "Optional system prompt."
+     },
+     "messages": {
+      "type": "array",
+      "description": "Optional OpenAI messages array."
+     },
+     "k": {
+      "type": "integer",
+      "description": "Number of parallel panel models (2-5, default 3)."
+     },
+     "endpoint": {
+      "type": "string",
+      "description": "Base routing list to draw panel from (default 'coding')."
+     }
+    }
+   }
+  },
+  {
+   "name": "route_video",
+   "description": "Generate video using models in the Video Generation list.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "prompt": {
+      "type": "string",
+      "description": "Video generation prompt."
+     },
+     "aspect_ratio": {
+      "type": "string",
+      "description": "Optional aspect ratio (e.g. 16:9)."
+     },
+     "duration_sec": {
+      "type": "integer",
+      "description": "Optional duration in seconds."
+     },
+     "preferred_model": {
+      "type": "string",
+      "description": "Optional preferred video model."
+     }
+    },
+    "required": [
+     "prompt"
+    ]
+   }
+  },
+  {
+   "name": "route_invoke",
+   "description": "Invoke ANY built-in or custom routing list by slug (works immediately even for newly added custom lists).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "prompt": {
+      "type": "string",
+      "description": "User prompt text (alternative to messages)."
+     },
+     "system": {
+      "type": "string",
+      "description": "Optional system prompt."
+     },
+     "messages": {
+      "type": "array",
+      "description": "OpenAI-style message objects (supports multimodal image_url, input_audio, file/document parts)."
+     },
+     "attachments": {
+      "type": "array",
+      "description": "Optional attachments [{type:'image'|'document'|'audio'|'video', data, mime_type, url, filename}]."
+     },
+     "complexity": {
+      "type": "string",
+      "description": "Optional task complexity tier: low | medium | high | xhigh (xhigh prefers thinking models)."
+     },
+     "preferred_model": {
+      "type": "string",
+      "description": "Optional preferred model ID or club name; tries all keys serving it then falls back."
+     },
+     "endpoint": {
+      "type": "string",
+      "description": "Target routing list slug (built-in or custom, e.g. 'roleplay-chatbot')."
+     },
+     "input": {
+      "type": "string",
+      "description": "Optional text input for embeddings or TTS."
+     },
+     "audio_base64": {
+      "type": "string",
+      "description": "Optional base64 audio payload."
+     },
+     "audio_path": {
+      "type": "string",
+      "description": "Optional audio file path."
+     }
+    },
+    "required": [
+     "endpoint"
+    ]
+   }
+  }
+ ]
+}

@@ -1,0 +1,65 @@
+{
+ "domains": [
+  {
+   "id": "web",
+   "title": "Live web",
+   "module": "research-engine",
+   "summary": "live web lookup and deep cited research (built in, see the research rules above)",
+   "triggers": []
+  },
+  {
+   "id": "code",
+   "title": "Coding agents and QA",
+   "module": "agentic-dev-kit",
+   "summary": "delegate coding, testing and bug-fixing to local or cloud coding agents; sandboxed shell; dev servers, API and browser QA",
+   "triggers": [
+    "\\b(implement|refactor|fix (the |a )?bug|write (a |the )?(script|app|function|tests?)|unit tests?|run (the )?tests?|build (a|the) (app|project|site)|qa (the|my)|end[- ]to[- ]end test|sandbox)\\b"
+   ]
+  },
+  {
+   "id": "cli",
+   "title": "CLI escalation",
+   "module": "cli-bridge",
+   "summary": "hand long, hard engineering work to the official Claude Code, Codex or Antigravity CLIs (user's own logins)",
+   "triggers": [
+    "\\b(claude code|codex|antigravity|\\bagy\\b|official cli|use the cli|overnight|hours[- ]long)\\b"
+   ]
+  },
+  {
+   "id": "llm",
+   "title": "Cloud models",
+   "module": "cloud-router",
+   "summary": "ask pooled cloud LLMs: chat, coding, multi-model fusion, embeddings, rerank, video",
+   "triggers": [
+    "\\b(second opinion|ask (gemini|gpt|claude|a (cloud|bigger|stronger) model)|cloud model|fusion|embeddings?|rerank|generate (a )?video)\\b"
+   ]
+  },
+  {
+   "id": "audio",
+   "title": "Audio",
+   "module": "audio-engine",
+   "summary": "speak text, transcribe, voices, music and sound effects, dubbing, audiobooks, call drafts",
+   "triggers": [
+    "\\b(say (this |that |it )?aloud|read (this|that|it) (out|aloud)|text[- ]to[- ]speech|\\btts\\b|speak|voice|transcri(be|pt)|diari[sz]|dub(bing)?|subtitles?|music|soundtrack|sfx|sound effects?|audiobook|podcast|phone call)\\b"
+   ]
+  },
+  {
+   "id": "transfer",
+   "title": "Downloads and uploads",
+   "module": "plexo",
+   "summary": "fast multi-network downloads (HTTP, torrent, NZB) and uploads (S3, Hugging Face, ...), queue control",
+   "triggers": [
+    "\\b(download|upload|torrent|magnet:|\\.torrent|\\.nzb|usenet|bandwidth|wi-?fi|ethernet|hugging ?face upload)\\b"
+   ]
+  },
+  {
+   "id": "system",
+   "title": "System state",
+   "module": "core",
+   "summary": "hardware, VRAM/RAM and which modules are running",
+   "triggers": [
+    "\\b(vram|gpu memory|free ram|hardware|which (services|modules)|what('s| is) running|system status)\\b"
+   ]
+  }
+ ]
+}

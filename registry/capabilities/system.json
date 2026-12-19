@@ -1,0 +1,53 @@
+{
+ "domain": "system",
+ "module": "core",
+ "capabilities": [
+  {
+   "id": "system.hardware",
+   "tool": null,
+   "summary": "GPU, VRAM, RAM and policy tier right now",
+   "permission": "safe",
+   "transport": {
+    "kind": "http",
+    "port": 11440,
+    "method": "GET",
+    "path": "/v1/system/hardware"
+   },
+   "output": {
+    "pick": [
+     "nvidia_gpu_name",
+     "free_vram_mb",
+     "total_vram_mb",
+     "free_ram_mb",
+     "total_ram_mb",
+     "policy_tier"
+    ]
+   }
+  },
+  {
+   "id": "system.services",
+   "tool": null,
+   "summary": "Which fabric modules are running, idle or stopped",
+   "permission": "safe",
+   "transport": {
+    "kind": "http",
+    "port": 11440,
+    "method": "GET",
+    "path": "/v1/services"
+   },
+   "output": {
+    "rows": {
+     "path": "services",
+     "fields": [
+      "module",
+      "status",
+      "port",
+      "healthy",
+      "idle_remaining_sec"
+     ]
+    },
+    "max_chars": 1500
+   }
+  }
+ ]
+}

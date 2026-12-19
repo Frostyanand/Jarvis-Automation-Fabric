@@ -1,0 +1,376 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef } from "react";
+import { mockBackend, type AgentBackend } from "../lib/agent";
+import { isTauri } from "../lib/fabric";
+import { ensureMode, onRuntimeStatus, runtimeConfig, tauriBackend, type RuntimeInfo } from "../lib/runtime";
+import {
+  DEFAULT_SETTINGS,
+  type ChatMessage,
+  type CommandPhase,
+  type CompanionPhase,
+  type Delegation,
+  type IdleActivity,
+  type Mode,
+  type Settings,
+  type Theme,
+} from "./types";
+
+interface State {
+  mode: Mode;
+  theme: Theme;
+  settings: Settings;
+  messages: Record<Mode, ChatMessage[]>;
+  commandPhase: CommandPhase;
+  companionPhase: CompanionPhase;
+  idleActivity: IdleActivity;
+  busy: Record<Mode, boolean>;
+  settingsOpen: boolean;
+  booted: boolean;
+  runtime: Record<Mode, RuntimeInfo>;
+}
+
+type Action =
+  | { t: "mode"; mode: Mode }
+  | { t: "theme"; theme: Theme }
+  | { t: "settings"; patch: Partial<Settings> }
+  | { t: "push"; mode: Mode; msg: ChatMessage }
+  | { t: "patchMsg"; mode: Mode; id: string; patch: Partial<ChatMessage> }
+  | { t: "upsertDelegation"; mode: Mode; id: string; d: Delegation }
+  | { t: "clear"; mode: Mode }
+  | { t: "cmdPhase"; p: CommandPhase }
+  | { t: "compPhase"; p: CompanionPhase }
+  | { t: "idle"; a: IdleActivity }
+  | { t: "busy"; mode: Mode; v: boolean }
+  | { t: "settingsOpen"; v: boolean }
+  | { t: "booted" }
+  | { t: "runtime"; mode: Mode; info: Partial<RuntimeInfo>; replace?: boolean };
+
+const KEY = "jarvis.ui.v1";
+const ACTIVITIES: IdleActivity[] = ["sleeping", "music", "scrolling", "reading"];
+export const randomActivity = (not?: IdleActivity): IdleActivity => {
+  const pool = ACTIVITIES.filter((a) => a !== not);
+  return pool[Math.floor(Math.random() * pool.length)];
+};
+
+function load(): State {
+  const base: State = {
+    mode: "companion",
+    theme: window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+    settings: DEFAULT_SETTINGS,
+    messages: { command: [], companion: [] },
+    commandPhase: "idle",
+    companionPhase: "idle",
+    idleActivity: randomActivity(),
+    busy: { command: false, companion: false },
+    settingsOpen: false,
+    booted: false,
+    runtime: { command: { status: "none" }, companion: { status: "none" } },
+  };
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return base;
+    const saved = JSON.parse(raw);
+    return {
+      ...base,
+      mode: saved.mode ?? base.mode,
+      theme: saved.theme ?? base.theme,
+      settings: { ...DEFAULT_SETTINGS, ...(saved.settings ?? {}) },
+      messages: {
+        command: (saved.messages?.command ?? []).map((m: ChatMessage) => ({ ...m, pending: false })),
+        companion: (saved.messages?.companion ?? []).map((m: ChatMessage) => ({ ...m, pending: false })),
+      },
+    };
+  } catch {
+    return base;
+  }
+}
+
+function reducer(s: State, a: Action): State {
+  switch (a.t) {
+    case "mode":
+      return { ...s, mode: a.mode };
+    case "theme":
+      return { ...s, theme: a.theme };
+    case "settings":
+      return { ...s, settings: { ...s.settings, ...a.patch } };
+    case "push":
+      return { ...s, messages: { ...s.messages, [a.mode]: [...s.messages[a.mode], a.msg] } };
+    case "patchMsg":
+      return {
+        ...s,
+        messages: {
+          ...s.messages,
+          [a.mode]: s.messages[a.mode].map((m) => (m.id === a.id ? { ...m, ...a.patch } : m)),
+        },
+      };
+    case "upsertDelegation":
+      return {
+        ...s,
+        messages: {
+          ...s.messages,
+          [a.mode]: s.messages[a.mode].map((m) => {
+            if (m.id !== a.id) return m;
+            const list = m.delegations ?? [];
+            const has = list.some((d) => d.id === a.d.id);
+            return { ...m, delegations: has ? list.map((d) => (d.id === a.d.id ? a.d : d)) : [...list, a.d] };
+          }),
+        },
+      };
+    case "clear":
+      return { ...s, messages: { ...s.messages, [a.mode]: [] } };
+    case "cmdPhase":
+      return { ...s, commandPhase: a.p };
+    case "compPhase":
+      return { ...s, companionPhase: a.p };
+    case "idle":
+      return { ...s, idleActivity: a.a };
+    case "busy":
+      return { ...s, busy: { ...s.busy, [a.mode]: a.v } };
+    case "settingsOpen":
+      return { ...s, settingsOpen: a.v };
+    case "booted":
+      return { ...s, booted: true };
+    case "runtime":
+      return {
+        ...s,
+        runtime: { ...s.runtime, [a.mode]: a.replace ? (a.info as RuntimeInfo) : { ...s.runtime[a.mode], ...a.info } },
+      };
+  }
+}
+
+interface Ctx {
+  s: State;
+  dispatch: React.Dispatch<Action>;
+  send: (text: string) => void;
+  stop: () => void;
+}
+
+const StoreCtx = createContext<Ctx | null>(null);
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+
+export function StoreProvider({ children, backend = isTauri() ? tauriBackend : mockBackend }: { children: React.ReactNode; backend?: AgentBackend }) {
+  const [s, dispatch] = useReducer(reducer, undefined, load);
+  const stateRef = useRef(s);
+  stateRef.current = s;
+  const cancelRef = useRef<Record<Mode, (() => void) | null>>({ command: null, companion: null });
+
+  // Persist the durable parts.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const trim = (l: ChatMessage[]) => l.filter((m) => !m.pending).slice(-200);
+      localStorage.setItem(
+        KEY,
+        JSON.stringify({
+          mode: s.mode,
+          theme: s.theme,
+          settings: s.settings,
+          messages: { command: trim(s.messages.command), companion: trim(s.messages.companion) },
+        }),
+      );
+    }, 300);
+    return () => clearTimeout(t);
+  }, [s.mode, s.theme, s.settings, s.messages]);
+
+  // Companion wanders between idle activities when nothing is going on.
+  useEffect(() => {
+    if (s.companionPhase !== "idle") return;
+    const t = setTimeout(
+      () => dispatch({ t: "idle", a: randomActivity(stateRef.current.idleActivity) }),
+      45_000 + Math.random() * 45_000,
+    );
+    return () => clearTimeout(t);
+  }, [s.companionPhase, s.idleActivity]);
+
+  // ---- Model runtime: status events + debounced swap on mode change.
+  useEffect(() => {
+    if (!isTauri()) return;
+    let off: (() => void) | undefined;
+    onRuntimeStatus((st) => {
+      const { mode, ...info } = st;
+      if (info.status === "ready" || info.status === "loading" || info.status === "error") {
+        dispatch({ t: "runtime", mode, info: { ...info, pendingUntil: undefined } });
+      } else {
+        dispatch({ t: "runtime", mode, info: { status: info.status, pendingUntil: undefined } });
+      }
+    }).then((u) => (off = u));
+    return () => off?.();
+  }, []);
+
+  const firstSwap = useRef(true);
+  useEffect(() => {
+    if (!isTauri() || !s.booted) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let alive = true;
+    (async () => {
+      const cfg = await runtimeConfig().catch(() => ({ swap_delay_sec: 5 }));
+      if (!alive) return;
+      const mode = s.mode;
+      const other: Mode = mode === "command" ? "companion" : "command";
+      const otherLoaded = ["ready", "loading"].includes(stateRef.current.runtime[other].status);
+      const mine = stateRef.current.runtime[mode].status;
+      // First load, or nothing resident: load right away. Otherwise wait so a quick flip back costs nothing.
+      const delay = firstSwap.current || !otherLoaded ? 0 : (cfg.swap_delay_sec ?? 5) * 1000;
+      firstSwap.current = false;
+      if (mine === "ready" || mine === "loading") return;
+      if (delay > 0) dispatch({ t: "runtime", mode, info: { status: "pending", pendingUntil: Date.now() + delay } });
+      timer = setTimeout(() => {
+        if (stateRef.current.mode === mode) ensureMode(mode).catch(() => {});
+        else dispatch({ t: "runtime", mode, info: { status: "none", pendingUntil: undefined } });
+      }, delay);
+    })();
+    return () => {
+      alive = false;
+      if (timer) clearTimeout(timer);
+      const m = s.mode;
+      if (stateRef.current.runtime[m].status === "pending") dispatch({ t: "runtime", mode: m, info: { status: "none", pendingUntil: undefined } });
+    };
+  }, [s.mode, s.booted]);
+
+  const send = useCallback(
+    (text: string) => {
+      const mode = stateRef.current.mode;
+      if (stateRef.current.busy[mode] || !text.trim()) return;
+      const user: ChatMessage = { id: uid(), role: "user", text: text.trim(), at: Date.now() };
+      dispatch({ t: "push", mode, msg: user });
+      dispatch({ t: "busy", mode, v: true });
+      const history = [...stateRef.current.messages[mode], user];
+      const replyId = uid();
+
+      if (mode === "command") {
+        dispatch({ t: "cmdPhase", p: "thinking" });
+        dispatch({ t: "push", mode, msg: { id: replyId, role: "assistant", text: "", at: Date.now(), pending: true } });
+        let buf = "";
+        let actingTimer: ReturnType<typeof setTimeout> | null = null;
+        const ctx = { companionName: stateRef.current.settings.companionName, activity: stateRef.current.idleActivity };
+        let reasoning = "";
+        const h = backend.send(mode, history, (e) => {
+          if (e.type === "reasoning") {
+            reasoning += e.text;
+            dispatch({ t: "patchMsg", mode, id: replyId, patch: { reasoning } });
+            if (stateRef.current.commandPhase !== "thinking") dispatch({ t: "cmdPhase", p: "thinking" });
+          } else if (e.type === "stats") {
+            dispatch({ t: "runtime", mode, info: e.tokS ? { tok_s: e.tokS } : { ttft_ms: e.ttftMs } });
+          } else if (e.type === "delegation") {
+            dispatch({ t: "upsertDelegation", mode, id: replyId, d: e.delegation });
+            if (e.delegation.status === "queued") {
+              dispatch({ t: "cmdPhase", p: "acting" });
+              if (actingTimer) clearTimeout(actingTimer);
+              actingTimer = setTimeout(() => {
+                if (stateRef.current.commandPhase === "acting")
+                  dispatch({ t: "cmdPhase", p: stateRef.current.busy.command ? "streaming" : "idle" });
+              }, 1400);
+            }
+          } else if (e.type === "followup") {
+            // Arrives after the turn finished (background deep research): a new assistant message.
+            dispatch({ t: "push", mode, msg: { id: uid(), role: "assistant", text: e.text, at: Date.now() } });
+          } else if (e.type === "delta") {
+            buf += e.text;
+            dispatch({ t: "patchMsg", mode, id: replyId, patch: { text: buf } });
+            if (stateRef.current.commandPhase !== "acting") dispatch({ t: "cmdPhase", p: "streaming" });
+          } else if (e.type === "done" || e.type === "error") {
+            if (e.type === "error") buf += `\n[error] ${e.message}`;
+            dispatch({ t: "patchMsg", mode, id: replyId, patch: { text: buf, pending: false, at: Date.now() } });
+            dispatch({ t: "cmdPhase", p: "idle" });
+            dispatch({ t: "busy", mode, v: false });
+            cancelRef.current.command = null;
+          }
+        }, ctx);
+        cancelRef.current.command = () => {
+          h.cancel();
+          dispatch({ t: "patchMsg", mode, id: replyId, patch: { text: buf + (buf ? " …" : "(stopped)"), pending: false } });
+          dispatch({ t: "cmdPhase", p: "idle" });
+          dispatch({ t: "busy", mode, v: false });
+        };
+        return;
+      }
+
+      // ---- Companion choreography: notified -> reading -> thinking -> typing -> sent -> idle
+      let cancelled = false;
+      let buf = "";
+      let firstDelta: () => void = () => {};
+      let finished: () => void = () => {};
+      const gotFirst = new Promise<void>((r) => (firstDelta = r));
+      const gotDone = new Promise<void>((r) => (finished = r));
+      let sawFirst = false;
+      const live = () => stateRef.current.settings.liveTyping;
+
+      dispatch({ t: "compPhase", p: "notified" });
+      const ctx = { companionName: stateRef.current.settings.companionName, activity: stateRef.current.idleActivity };
+      const h = backend.send(mode, history, (e) => {
+        if (cancelled) return;
+        if (e.type === "stats") {
+          dispatch({ t: "runtime", mode, info: e.tokS ? { tok_s: e.tokS } : { ttft_ms: e.ttftMs } });
+        } else if (e.type === "error") {
+          buf = buf || `(she couldn't reply: ${e.message})`;
+          if (!sawFirst) firstDelta();
+          finished();
+        } else if (e.type === "delta") {
+          buf += e.text;
+          if (!sawFirst) {
+            sawFirst = true;
+            firstDelta();
+          }
+          if (live() && stateRef.current.companionPhase === "typing")
+            dispatch({ t: "patchMsg", mode, id: replyId, patch: { text: buf } });
+        } else if (e.type === "done") {
+          if (!sawFirst) firstDelta();
+          finished();
+        }
+      }, ctx);
+
+      (async () => {
+        await sleep(950);
+        if (cancelled) return;
+        dispatch({ t: "compPhase", p: "reading" });
+        await sleep(1300);
+        if (cancelled) return;
+        if (!sawFirst) dispatch({ t: "compPhase", p: "thinking" });
+        await gotFirst;
+        if (cancelled) return;
+        dispatch({ t: "compPhase", p: "typing" });
+        if (live()) dispatch({ t: "push", mode, msg: { id: replyId, role: "assistant", text: buf, at: Date.now(), pending: true } });
+        const typingStart = performance.now();
+        await gotDone;
+        const left = 1500 - (performance.now() - typingStart);
+        if (left > 0) await sleep(left);
+        if (cancelled) return;
+        dispatch({ t: "compPhase", p: "sent" });
+        await sleep(450);
+        if (live()) dispatch({ t: "patchMsg", mode, id: replyId, patch: { text: buf, pending: false, at: Date.now() } });
+        else dispatch({ t: "push", mode, msg: { id: replyId, role: "assistant", text: buf, at: Date.now() } });
+        dispatch({ t: "busy", mode, v: false });
+        cancelRef.current.companion = null;
+        await sleep(1400);
+        if (stateRef.current.companionPhase === "sent") {
+          dispatch({ t: "idle", a: randomActivity() });
+          dispatch({ t: "compPhase", p: "idle" });
+        }
+      })();
+
+      cancelRef.current.companion = () => {
+        cancelled = true;
+        h.cancel();
+        const existing = stateRef.current.messages.companion.find((m) => m.id === replyId);
+        if (existing) dispatch({ t: "patchMsg", mode, id: replyId, patch: { pending: false } });
+        dispatch({ t: "compPhase", p: "idle" });
+        dispatch({ t: "busy", mode, v: false });
+      };
+    },
+    [backend],
+  );
+
+  const stop = useCallback(() => {
+    const mode = stateRef.current.mode;
+    cancelRef.current[mode]?.();
+    cancelRef.current[mode] = null;
+  }, []);
+
+  const value = useMemo(() => ({ s, dispatch, send, stop }), [s, send, stop]);
+  return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>;
+}
+
+export function useStore() {
+  const c = useContext(StoreCtx);
+  if (!c) throw new Error("useStore outside StoreProvider");
+  return c;
+}

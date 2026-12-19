@@ -1,0 +1,167 @@
+{
+ "module": "cli-bridge",
+ "generated_by": "app/scripts/registry-snapshot.mjs (tools/list of the module's own MCP server)",
+ "tools": [
+  {
+   "name": "cli_backends_status",
+   "description": "Check installation/readiness of official claude, codex, and agy CLIs plus active background job counts.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {}
+   }
+  },
+  {
+   "name": "submit_cli_task",
+   "description": "Launch an asynchronous, streaming headless task on official Claude Code (claude), OpenAI Codex (codex), or Antigravity (agy) CLI. Returns job_id immediately so Master can poll/stream long tasks (20 mins to hours) via check_cli_task. Defaults to workspace-scoped permissions.",
+   "inputSchema": {
+    "type": "object",
+    "required": [
+     "backend",
+     "prompt",
+     "workspace"
+    ],
+    "properties": {
+     "backend": {
+      "type": "string",
+      "description": "Target official CLI backend.",
+      "enum": [
+       "claude",
+       "codex",
+       "agy"
+      ]
+     },
+     "prompt": {
+      "type": "string",
+      "description": "Full task instruction passed safely via stdin."
+     },
+     "workspace": {
+      "type": "string",
+      "description": "Absolute path to the task working directory."
+     },
+     "permission_mode": {
+      "type": "string",
+      "description": "Execution sandbox: 'workspace' (default: workspace-confined autonomous edits; Master moves deliverables elsewhere), 'read_only' (inspection only), or 'elevated' (explicit opt-in for cross-directory moves / full permissions).",
+      "enum": [
+       "workspace",
+       "read_only",
+       "elevated"
+      ]
+     },
+     "extra_dirs": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Optional extra directory paths (e.g. when elevated or inspecting adjacent dirs)."
+     },
+     "model": {
+      "type": "string",
+      "description": "Optional CLI model slug override."
+     },
+     "effort": {
+      "type": "string",
+      "description": "Optional reasoning effort (e.g. low, medium, high, xhigh)."
+     },
+     "agent": {
+      "type": "string",
+      "description": "Optional agent name supported by claude/agy."
+     },
+     "session_id": {
+      "type": "string",
+      "description": "Optional existing session_id/conversation_id/thread_id to resume."
+     },
+     "timeout_sec": {
+      "type": "integer",
+      "description": "Max wall-clock runtime seconds (default 14400 = 4 hours; 0 = unlimited)."
+     }
+    }
+   }
+  },
+  {
+   "name": "check_cli_task",
+   "description": "Check status, elapsed runtime, session_id, usage, final result, and incremental normalized stream events since after_seq for a submitted CLI task.",
+   "inputSchema": {
+    "type": "object",
+    "required": [
+     "job_id"
+    ],
+    "properties": {
+     "job_id": {
+      "type": "string",
+      "description": "Job ID returned by submit_cli_task or resume_cli_task."
+     },
+     "after_seq": {
+      "type": "integer",
+      "description": "Return events with seq > after_seq (cursor for incremental streaming). Default 0."
+     },
+     "limit": {
+      "type": "integer",
+      "description": "Maximum events per poll (default 60)."
+     },
+     "wait_sec": {
+      "type": "integer",
+      "description": "Optional long-poll wait in seconds (0..25) until new events arrive or job finishes. Default 0."
+     }
+    }
+   }
+  },
+  {
+   "name": "resume_cli_task",
+   "description": "Send a follow-up prompt continuing an existing CLI session captured by an earlier job_id.",
+   "inputSchema": {
+    "type": "object",
+    "required": [
+     "job_id",
+     "prompt"
+    ],
+    "properties": {
+     "job_id": {
+      "type": "string",
+      "description": "Prior job_id whose session_id should be resumed."
+     },
+     "prompt": {
+      "type": "string",
+      "description": "Follow-up task prompt."
+     },
+     "permission_mode": {
+      "type": "string",
+      "description": "Optional permission mode override for the resumed step.",
+      "enum": [
+       "workspace",
+       "read_only",
+       "elevated"
+      ]
+     },
+     "timeout_sec": {
+      "type": "integer",
+      "description": "Optional wall-clock timeout override in seconds."
+     }
+    }
+   }
+  },
+  {
+   "name": "cancel_cli_task",
+   "description": "Terminate a running CLI job and its child process tree cleanly.",
+   "inputSchema": {
+    "type": "object",
+    "required": [
+     "job_id"
+    ],
+    "properties": {
+     "job_id": {
+      "type": "string",
+      "description": "Running job_id to cancel."
+     }
+    }
+   }
+  },
+  {
+   "name": "list_cli_tasks",
+   "description": "List all active and historical CLI escalation jobs.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {}
+   }
+  }
+ ]
+}

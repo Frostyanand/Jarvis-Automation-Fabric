@@ -1,0 +1,9 @@
+{
+  "_comment": "Boot sequence shown when Jarvis opens. The shell runs start_script, then each step's optional 'start' (path relative to the Jarvis root), and polls 'port'+'health_path' (or asks Core about 'module') until healthy. Add the memory subsystem here once it exists.",
+  "start_script": "scripts/start.ps1",
+  "steps": [
+    { "id": "core", "label": "Jarvis Core broker", "port": 11440, "health_path": "/health" },
+    { "id": "memory", "label": "Memory subsystem", "optional": true },
+    { "id": "cloud-router", "label": "Cloud router", "module": "cloud-router", "optional": true }
+  ]
+}
