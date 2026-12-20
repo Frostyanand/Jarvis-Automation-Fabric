@@ -69,7 +69,7 @@ All defects below were discovered by static code inspection before Phase T0 exec
 | `DEF-P1-02` | Core | `core/scripts/src/JarvisCore.cs:1906-1965, 2178-2240` | Ollama fast-path reuse skips model/GGUF/flash-attn checks, bypasses `min_ram_mb`, miscounts VRAM | `CORE-06` | `OPEN` |
 | `DEF-P1-03` | Core / App | `JarvisCore.cs:1541-1550` + `app/src-tauri/src/runtime.rs:163-168` | Preload failure returns `ok: true` lease; `runtime.rs` leaks lease on error; GGUF import skips `cp.ExitCode` check | `CORE-07`, `APP-07` | `OPEN` |
 | `DEF-P1-04` | App | `store.tsx:238-277`, `runtime.ts:245-278`, `runtime.rs:284-354` | Stop/Cancel race overwrites `"(stopped)"` & sticks `commandPhase="streaming"`; `research.quick()` uncancellable | `APP-08` | `OPEN` |
-| `DEF-P1-05` | App | `app/src/lib/brain/paths.ts:17-34` | `pathAllowed` permits bare filenames (`.env`) and treats whitespace as boundary (`C:\ ` allows all of `C:\`) | `APP-04`, `XMOD-12` | `OPEN` |
+| `DEF-P1-05` | App | `app/src/lib/brain/paths.ts:17-34` | `pathAllowed` permits bare filenames (`.env`) and treats whitespace as boundary (`C:\ ` allows all of `C:\`) | `APP-04`, `XMOD-12` | `VERIFIED (follow-up root commit)` |
 | `DEF-P1-06` | Core | `JarvisCore.cs:18, 3241-3279` | Static `JavaScriptSerializer` shared across threads; ABBA lock deadlock in `EnsureServiceStarted` -> `EvictIdleServices` -> `StopService` | `CORE-08` | `OPEN` |
 | `DEF-P1-07` | Memory Fabric | `memfab/ui/app.js:241-243` vs `memfab/ledgers/tasks.py:165-178` | UI Task drawer renders non-existent `t.todos`/`t.blockers` and raw JSON for `open_errors` | `MEM-14` | `VERIFIED (a44edb1 + test_qa_regressions.py)` |
 | `DEF-P1-08` | Memory Fabric | `memfab/erase.py:98-120` | Vault erase leaves orphaned `turn_vec` rows on normal `event_index` path | `MEM-12` | `VERIFIED (a44edb1 + test_qa_regressions.py)` |
@@ -83,8 +83,8 @@ All defects below were discovered by static code inspection before Phase T0 exec
 | `DEF-P1-16` | Cloud Router | `CloudRouterProxy.cs:8008` | Hard 15s `req.Timeout` header cap breaks slow non-streaming / reasoning / deep research calls with spurious 504s | `CRD-08`, `XMOD-05` | `VERIFIED (35916f5)` |
 | `DEF-P1-17` | Cloud Router | `CloudRouterProxy.cs:8933, 8996, 9001-9035` | Gemini dialect silently drops multimodal inputs (images/audio/PDFs) AND `response_format` | `CRD-05` | `OPEN` |
 | `DEF-P1-18` | Cloud Router | `CloudRouterProxy.cs:6970-6984, 7058` | Gemini embeddings silently drop batch elements `1..N`; OpenAI embeddings forward router metadata keys | `CRD-05` | `OPEN` |
-| `DEF-P1-19` | Cloud Router | `CloudRouterProxy.cs:5062-5092` | `ComputeResponseCacheKey` omits `response_format`/`stop`/`seed`/`top_p`/`X-Router-Engine`; `/route/*` skips cache | `CRD-10` | `OPEN (REPRODUCED)` |
-| `DEF-P1-20` | Cloud Router | `RouterMcpServer.cs:406, 419, 509, 546-597` + `CloudRouterProxy.cs:1895, 6812` | Hyphenated slugs 404 in Stdio MCP; `route_invoke` schema drift (`slug` vs `endpoint`); audio/video FreeLLMAPI failover hits chat endpoint | `CRD-12` | `OPEN` |
+| `DEF-P1-19` | Cloud Router | `CloudRouterProxy.cs:5062-5125` | `ComputeResponseCacheKey` omits `response_format`/`stop`/`seed`/`top_p`/`X-Router-Engine` | `CRD-10` | `VERIFIED (687e2dd)` |
+| `DEF-P1-20` | Cloud Router | `RouterMcpServer.cs:538-550` + `CloudRouterProxy.cs:1910-1922` | Hyphenated slugs 404 on `_` normalization; `route_invoke` accepts `slug` or `endpoint` alias | `CRD-12` | `VERIFIED (687e2dd)` |
 | `DEF-P1-21` | Agentic Dev Kit | `OllamaToolProxy.cs:1428-1454, 1620-1647` | `ContextInjected = true` drops `[MEMORY CONTEXT]` on Turn 2+ & busts KV cache; session key `Sha1(project\|firstUser)` collides on `"hi"` & breaks on compaction | `DEV-04`, `XMOD-04` | `VERIFIED (86059b9)` |
 | `DEF-P1-22` | Agentic Dev Kit | `PortableMcpServer.cs:1657-1662`, `launcher.ps1:891, 1298-1340` | Timeout releases ALL `agentic-dev-kit` leases (no `lease_id`) & orphans proxy; headless `-Prompt` >15m lacks heartbeat loop | `DEV-06` | `OPEN` |
 | `DEF-P1-23` | CLI Bridge | `CliBridgeDaemon.cs` (Codex args, `.cmd` escaping, auth env, `workspace` Bash, `job.json`, tap) | Codex omits `-a never` & misplaces resume flags; `.cmd` truncates newlines/metachars; incomplete auth env strip; `claude` `workspace` Bash unsandboxed; non-atomic `job.json`; Codex `is_error` missing | `CLI-03`, `CLI-04`, `CLI-06` | `OPEN` |
@@ -93,9 +93,9 @@ All defects below were discovered by static code inspection before Phase T0 exec
 | `DEF-P1-26` | Audio Engine | `worker_supervisor.py:284-301, 518-561` | Unsynchronized `load_model()` spawns duplicate workers; unsynchronized `infer()` races `BUSY`/`LOADED` | `AUD-07` | `OPEN` |
 | `DEF-P1-27` | Audio Engine | `realtime_voice.py:161` | Standalone `live_conversation` skips P0 Core lease (doesn't block `music_generation` or yield Gear 2) | `AUD-05`, `XMOD-06` | `OPEN` |
 | `DEF-P1-28` | Audio Engine | `model_registry.py`, `tts.py` | `/api/v1` bypasses `model_acceptance` CC-BY-NC license gate | `AUD-01` | `OPEN` |
-| `DEF-P1-29` | Audio Engine | `voice_profiles.py`, `mcp_bridge.py` | Unsanitized `voice_id` path traversal (`shutil.rmtree`) + dup 500; `studio_*` MCP lacks `OMNIVOICE_MCP_BASE_PATH` confinement | `AUD-03`, `AUD-07`, `XMOD-12` | `OPEN` |
+| `DEF-P1-29` | Audio Engine | `voice_profiles.py:440-467`, `mcp_bridge.py` | Unsanitized `voice_id` path traversal (`shutil.rmtree`) + dup 500 fixed (`400`/`409`); MCP `OMNIVOICE_MCP_BASE_PATH` confinement still open | `AUD-03`, `AUD-07`, `XMOD-12` | `PARTIAL_VERIFIED (voice_profiles fixed)` |
 | `DEF-P1-30` | Plexo | `src/headless/transferService.ts:242-265` | `GET`/`PATCH /api/v1/settings` and MCP leak plaintext proxy passwords | `PLX-01`, `XMOD-12` | `VERIFIED (27e3dc1 + test-proxy-mask.mjs)` |
-| `DEF-P1-31` | Plexo | `huggingface.ts:77` | Reads entire >2 GiB file into RAM just for a 512-byte sample | `PLX-03` | `OPEN` |
+| `DEF-P1-31` | Plexo | `src/headless/upload/providers/huggingface.ts:77` | Reads entire >2 GiB file into RAM just for a 512-byte sample (now uses `open` + `read(512)`) | `PLX-03` | `VERIFIED (follow-up plexo commit)` |
 | `DEF-P1-32` | Plexo | `uploadManager.ts:207`, `limits.ts:148`, `tus.ts:163-214` | `pause()` leaks Core lease; upload NIC caps unenforced live; TUS loses sequential resume URL & can infinite-loop | `PLX-03`, `PLX-04` | `OPEN` |
 
 ### 3.3 Medium & Low (P2/P3) — Tracked in Suite Matrices
@@ -253,3 +253,16 @@ All 7 previously untested fixes in commit `a44edb1` now have real pytest coverag
 - **Final Full-Suite Run (`task-917`):**
   `pytest tests -q -p no:cacheprovider --ignore=tests/live --ignore=tests/e2e/test_durability_latency.py` ->
   **`569 passed in 434.29s (0:07:14)`** (exit `0`).
+
+### [Continuation #1 — Additional P1 Fixes & E2E Evidence]
+- **`DEF-P1-19` & `DEF-P1-20` (`modules/cloud-router @ 687e2dd`):**
+  - `CRD-10_CACHE_FORMAT: PASS t1='plain-1' t2='{"ok": true, "n": 2}'` (no cross-format cache poisoning at `temperature=0`).
+  - `CRD-12_UNDERSCORE_NORMALIZE: PASS status=200` (`/route/my_custom` routes cleanly to `my-custom`).
+  - `CRD-03_PROTOCOLS: PASS anthropic=200 ollama_tags=200 ollama_chat=200`.
+- **`DEF-P1-05` (`app/src/lib/brain/paths.ts`):**
+  - Blocked bare sensitive dotfiles (`.env`, `.env.local`, `.ssh`, `.git`, `.npmrc`, `.pypirc`, `.aws`, `.netrc`) while preserving plain words (`"auto"`) and blocked bare drive roots (`cand.length <= 2`) from trailing-space boundary matching.
+  - `APP-04_PATH_ALLOWED: PASS (5/5 red-team & valid cases)`; `brain-unit.mjs` all passed (73 caps); `npm run build` (`1.56s`, exit `0`).
+- **`DEF-P1-31` (`modules/plexo` `huggingface.ts`):** replaced whole-file `readFile()` with `readFirst512Bytes()` (`open` + `read(buf, 0, 512, 0)` + `close`). `typecheck:headless` & `build:headless` exit `0`.
+- **`DEF-P1-29` (`modules/audio-engine` `voice_profiles.py`):** validated `voice_id` regex + resolved parent directory confinement + duplicate check (`self.db.transaction()`). Verified:
+  - `AUD-03_TRAVERSAL_REG: PASS status=400 code=invalid_voice_id`
+  - `AUD-03_DUPLICATE_409: PASS status=409 code=voice_already_exists`

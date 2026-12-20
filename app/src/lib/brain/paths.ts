@@ -15,7 +15,10 @@ function isBoundary(t: string, j: number): boolean {
 }
 
 export function pathAllowed(path: string, userTexts: string[], workspaces: string): boolean {
-  if (!/[\\/:]/.test(path)) return true; // a bare word such as "auto" is not a path
+  if (!/[\\/:]/.test(path)) {
+    // Reject bare sensitive dotfiles (e.g. ".env", ".npmrc") while allowing plain enum words such as "auto".
+    return !/^\.(?:env|ssh|git|npmrc|pypirc|aws|netrc)(?:\.|$)/i.test(path.trim());
+  }
   const n = norm(path);
   if (!/^[a-z]:\\/.test(n) || /(^|\\)\.\.(\\|$)/.test(n)) return false;
   const w = norm(workspaces);
@@ -27,6 +30,7 @@ export function pathAllowed(path: string, userTexts: string[], workspaces: strin
       for (let j = m.index + 3; j <= t.length; j++) {
         if (!isBoundary(t, j)) continue;
         const cand = t.slice(m.index, j).replace(/\\+$/g, "");
+        if (cand.length <= 2) continue; // never let bare drive root "C:\" match from trailing whitespace
         if (n === cand || n.startsWith(cand + "\\")) return true;
       }
     }
