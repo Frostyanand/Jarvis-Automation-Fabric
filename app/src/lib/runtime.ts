@@ -77,15 +77,14 @@ const ACTIVITY_TEXT: Record<string, string> = {
 async function fabricState(): Promise<string> {
   try {
     const hw = await probe(11440, "/v1/system/hardware");
-    const sv = await probe(11440, "/v1/services");
+    const sv = await probe(11440, "/v1/services?probe=0");
     const h = hw.ok && hw.body ? JSON.parse(hw.body) : null;
     const s = sv.ok && sv.body ? JSON.parse(sv.body) : null;
-    const lines: string[] = [];
-    if (h) lines.push(`- Hardware: ${h.nvidia_gpu_name ?? "GPU"}, free VRAM ${h.free_vram_mb} / ${h.total_vram_mb} MB, free RAM ${h.free_ram_mb} / ${h.total_ram_mb} MB, tier ${h.policy_tier ?? "?"}`);
-    for (const m of s?.services ?? []) lines.push(`- ${m.module}: ${m.status}${m.port ? ` (port ${m.port})` : ""}`);
-    return lines.length ? lines.join("\n") : "- Core unreachable right now.";
+    const online = (s?.services ?? []).filter((m: { status?: string }) => m.status === "running").map((m: { module?: string }) => m.module);
+    const hwLine = h ? `${h.free_vram_mb}/${h.total_vram_mb} MB VRAM free, ${h.free_ram_mb}/${h.total_ram_mb} MB RAM free` : "Core unreachable";
+    return online.length ? `${hwLine}; online: ${online.join(", ")}` : hwLine;
   } catch {
-    return "- Core unreachable right now.";
+    return "Core unreachable";
   }
 }
 

@@ -152,8 +152,8 @@ export function renderIndex(reg: Registry): string {
   if (!doms.length) return "";
   const lines = doms.map((d) => `- **${d.id}**: ${d.summary}`);
   return [
-    "## Capabilities (modules you can act through)",
-    "Beyond answering and web research, you can act through the fabric's modules. Available domains right now:",
+    "## Tools you can use",
+    "You can act directly through these capabilities:",
     ...lines,
     "",
     "How to use one:",

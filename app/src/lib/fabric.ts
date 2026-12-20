@@ -85,11 +85,20 @@ export interface Telemetry {
   modules: ModuleStatus[];
 }
 
-const BASE_MODULES: ModuleStatus[] = [
-  { id: "cloud-router", label: "Cloud Router", port: 11437, state: "ready" },
-  { id: "agentic-dev-kit", label: "Agentic Dev Kit", port: 11436, state: "asleep" },
-  { id: "audio-engine", label: "Audio Engine", port: 11460, state: "asleep" },
-  { id: "cli-bridge", label: "CLI Bridge", port: 11443, state: "asleep" },
+const MODULE_LABELS: Record<string, string> = {
+  core: "Core",
+  "memory-fabric": "Memory",
+  "cloud-router": "Cloud Router",
+  "agentic-dev-kit": "Agentic Dev Kit",
+  "audio-engine": "Audio Engine",
+  "cli-bridge": "CLI Bridge",
+  plexo: "Plexo",
+  "research-engine": "Research",
+};
+
+const ALWAYS_SHOWN_FALLBACK: ModuleStatus[] = [
+  { id: "core", label: "Core", port: 11440, state: "offline" },
+  { id: "memory-fabric", label: "Memory", port: 11442, state: "offline" },
 ];
 
 function simulated(prev?: Telemetry): Telemetry {
@@ -102,13 +111,13 @@ function simulated(prev?: Telemetry): Telemetry {
     vramTotalGb: 6,
     ramTotalGb: 16,
     gpu: "Simulated · connect Core",
-    modules: prev?.modules ?? BASE_MODULES,
+    modules: prev?.modules ?? ALWAYS_SHOWN_FALLBACK,
   };
 }
 
 /**
- * Polls Core (:11440) through the Rust shell. Falls back to a gentle
- * simulation in browser preview or when Core is down.
+ * Polls Core (:11440) through the Rust shell (using fast `?probe=0` cached status).
+ * Always shows Core and Memory; other modules appear dynamically while online/loaded.
  */
 export function useTelemetry(busyModules: string[] = []): Telemetry {
   const [t, setT] = useState<Telemetry>(() => simulated());
@@ -121,10 +130,25 @@ export function useTelemetry(busyModules: string[] = []): Telemetry {
       if (isTauri()) {
         try {
           const hw = await probe(11440, "/v1/system/hardware");
-          if (!hw.ok || !hw.body) why = `core status ${hw.status}`;
-          else {
-            const sv = await probe(11440, "/v1/services");
-            next = fromCore(JSON.parse(hw.body), sv.ok && sv.body ? JSON.parse(sv.body) : null);
+          if (!hw.ok || !hw.body) {
+            why = `core status ${hw.status}`;
+            // Still reflect live Memory Fabric even if Core is down
+            const mem = await probe(11442, "/health");
+            const prevMod: ModuleStatus[] = [
+              { id: "core", label: "Core", port: 11440, state: "offline" },
+              { id: "memory-fabric", label: "Memory", port: 11442, state: mem.ok ? "ready" : "offline" },
+            ];
+            next = { ...simulated(), why, modules: prevMod };
+          } else {
+            const sv = await probe(11440, "/v1/services?probe=0");
+            const parsedSv = sv.ok && sv.body ? JSON.parse(sv.body) : null;
+            next = fromCore(JSON.parse(hw.body), parsedSv);
+            // Double-check Memory directly if Core didn't mark it running yet
+            const memEntry = next.modules.find((m) => m.id === "memory-fabric");
+            if (memEntry && memEntry.state === "offline") {
+              const mem = await probe(11442, "/health");
+              if (mem.ok) memEntry.state = "ready";
+            }
           }
         } catch (e) {
           why = String(e).slice(0, 60);
@@ -135,10 +159,13 @@ export function useTelemetry(busyModules: string[] = []): Telemetry {
       setT((prev) => {
         const base = next ?? { ...simulated(prev), why };
         const busy = new Set(busyKey ? busyKey.split(",") : []);
-        return {
-          ...base,
-          modules: base.modules.map((m) => (busy.has(m.id) ? { ...m, state: "busy" } : m.state === "busy" ? { ...m, state: "ready" } : m)),
-        };
+        const mods = base.modules.map((m) => (busy.has(m.id) ? { ...m, state: "busy" as const } : m));
+        for (const id of busy) {
+          if (!mods.some((m) => m.id === id)) {
+            mods.push({ id, label: MODULE_LABELS[id] ?? id, port: 0, state: "busy" });
+          }
+        }
+        return { ...base, modules: mods };
       });
     };
     tick();
@@ -164,14 +191,38 @@ function fromCore(hw: any, sv: any): Telemetry {
   const vTotal = num(hw?.total_vram_mb, gpu.vram_total_mb, gpu.memory_total_mb, hw?.vram_total_mb);
   const vFree = num(hw?.effective_free_vram_mb, hw?.free_vram_mb, gpu.vram_free_mb, gpu.memory_free_mb, hw?.vram_free_mb);
   const services: Array<Record<string, unknown>> = Array.isArray(sv?.services) ? sv.services : Array.isArray(sv) ? sv : [];
-  const modules = BASE_MODULES.map((m) => {
-    const s = services.find((x) => x.id === m.id || x.module === m.id);
-    if (!s) return { ...m, state: "offline" as const };
-    const port = typeof s.port === "number" && s.port > 0 ? s.port : m.port;
-    const busy = num(s.active_requests) > 0 || num(s.active_lease_count) > 0;
-    const running = s.running === true || s.healthy === true || s.status === "running" || s.status === "ready";
-    return { ...m, port, state: busy ? ("busy" as const) : running ? ("ready" as const) : ("asleep" as const) };
-  });
+
+  const isRunning = (s: Record<string, unknown>) => s.running === true || s.status === "running" || s.status === "ready";
+  const isBusy = (s: Record<string, unknown>) => num(s.active_requests) > 0 || num(s.active_lease_count) > 0;
+
+  const memSvc = services.find((x) => x.id === "memory-fabric" || x.module === "memory-fabric");
+  const modules: ModuleStatus[] = [
+    { id: "core", label: "Core", port: 11440, state: "ready" },
+    {
+      id: "memory-fabric",
+      label: "Memory",
+      port: typeof memSvc?.port === "number" && memSvc.port > 0 ? memSvc.port : 11442,
+      state: !memSvc ? "offline" : isBusy(memSvc) ? "busy" : isRunning(memSvc) || memSvc.healthy === true ? "ready" : "offline",
+    },
+  ];
+
+  // Show any other module only while it is actually online/loaded or handling active requests.
+  // Note: active_lease_count alone can reflect another caller's LLM lease (e.g. jarvis-ui loading
+  // ornith-uncensored:9b from Portable_Agentic-dev-kit/models while agentic-dev-kit itself is stopped).
+  for (const s of services) {
+    const id = String(s.module ?? s.id ?? "");
+    if (!id || id === "memory-fabric" || id === "core") continue;
+    const activeReqs = num(s.active_requests);
+    const running = isRunning(s);
+    if (!running && activeReqs <= 0) continue;
+    modules.push({
+      id,
+      label: MODULE_LABELS[id] ?? id,
+      port: typeof s.port === "number" && s.port > 0 ? s.port : 0,
+      state: isBusy(s) ? "busy" : "ready",
+    });
+  }
+
   return {
     live: true,
     cpu: (() => {

@@ -23,6 +23,8 @@ export function CommandView() {
   const st = s.settings;
   const msgs = s.messages.command;
   const list = useRef<HTMLDivElement>(null);
+  const stickRef = useRef(true);
+  const prevLenRef = useRef(msgs.length);
   const acc = ACCENTS[st.commandAccent];
 
   const running = useMemo(() => {
@@ -31,11 +33,27 @@ export function CommandView() {
   }, [msgs]);
   const recentOps = useMemo(() => msgs.flatMap((m) => m.delegations ?? []).slice(-6).reverse(), [msgs]);
   const tel = useTelemetry([...new Set(running.map((d) => d.module))]);
-  const pulse = msgs[msgs.length - 1]?.text.length ?? 0;
+  const lastMsg = msgs[msgs.length - 1];
+  const pulse = lastMsg?.text.length ?? 0;
+
+  const onListScroll = () => {
+    const el = list.current;
+    if (!el) return;
+    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 96;
+  };
 
   useEffect(() => {
-    list.current?.scrollTo({ top: list.current.scrollHeight, behavior: "smooth" });
-  }, [msgs.length, msgs[msgs.length - 1]?.text, msgs[msgs.length - 1]?.delegations?.length]);
+    const el = list.current;
+    if (!el) return;
+    const grew = msgs.length > prevLenRef.current;
+    prevLenRef.current = msgs.length;
+    if (grew && lastMsg?.role === "user") {
+      stickRef.current = true;
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+    if (stickRef.current) el.scrollTop = el.scrollHeight;
+  }, [msgs.length, lastMsg?.role, lastMsg?.text, lastMsg?.delegations?.length]);
 
   return (
     <div className="view command-view" style={{ ["--acc" as string]: acc.css, ["--acc2" as string]: acc.css2 }}>
@@ -110,7 +128,7 @@ export function CommandView() {
             </button>
           )}
         </div>
-        <div className="cmd-messages" ref={list}>
+        <div className="cmd-messages" ref={list} onScroll={onListScroll}>
           {msgs.length === 0 && <CommandEmpty />}
           {msgs.map((m) => (
             <div key={m.id} className={`cmd-msg ${m.role}`}>
@@ -181,7 +199,7 @@ function CommandEmpty() {
       <div className="cmd-empty-title">
         Online and ready<span className="caret" />
       </div>
-      <p>I orchestrate the full fabric: local models, the cloud router, coding agents, audio and frontier CLIs. Tell me what you need done.</p>
+      <p>Tell me what you want done — I can search the web, write and run code, work with audio, transfer files, and remember across sessions.</p>
       <div className="cmd-sugs">
         {["Run a full system diagnostic", "Refactor the auth module and add tests", "Research local TTS models for 6GB VRAM"].map((t) => (
           <button key={t} onClick={() => send(t)}>
@@ -208,8 +226,9 @@ function Scramble() {
 
 /** Rings, ticks and orbiting module satellites around the core. */
 function Hud({ phase, modules }: { phase: CommandPhase; modules: ModuleStatus[] }) {
+  const step = modules.length > 0 ? 360 / modules.length : 90;
   const sats = modules.map((m, i) => {
-    const ang = (-90 + 45 + i * 90) * (Math.PI / 180);
+    const ang = (-90 + 45 + i * step) * (Math.PI / 180);
     return { ...m, x: 300 + Math.cos(ang) * 238, y: 300 + Math.sin(ang) * 238 };
   });
   return (

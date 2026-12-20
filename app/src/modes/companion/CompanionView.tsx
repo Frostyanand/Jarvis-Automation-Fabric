@@ -27,13 +27,31 @@ export function CompanionView() {
   const st = s.settings;
   const msgs = s.messages.companion;
   const list = useRef<HTMLDivElement>(null);
+  const stickRef = useRef(true);
+  const prevLenRef = useRef(msgs.length);
   const phase = s.companionPhase;
   const status = phase === "idle" ? IDLE_STATUS[s.idleActivity] : STATUS[phase];
   const showTyping = (phase === "typing" && !st.liveTyping) || phase === "thinking";
+  const lastMsg = msgs[msgs.length - 1];
+
+  const onListScroll = () => {
+    const el = list.current;
+    if (!el) return;
+    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 96;
+  };
 
   useEffect(() => {
-    list.current?.scrollTo({ top: list.current.scrollHeight, behavior: "smooth" });
-  }, [msgs.length, msgs[msgs.length - 1]?.text, showTyping]);
+    const el = list.current;
+    if (!el) return;
+    const grew = msgs.length > prevLenRef.current;
+    prevLenRef.current = msgs.length;
+    if (grew && lastMsg?.role === "user") {
+      stickRef.current = true;
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+    if (stickRef.current) el.scrollTop = el.scrollHeight;
+  }, [msgs.length, lastMsg?.role, lastMsg?.text, showTyping]);
 
   return (
     <div className="view companion-view">
@@ -69,7 +87,7 @@ export function CompanionView() {
           )}
         </div>
 
-        <div className="cz-messages" ref={list}>
+        <div className="cz-messages" ref={list} onScroll={onListScroll}>
           {msgs.length === 0 && (
             <div className="cz-empty">
               <div className="cz-empty-title">{greeting()} ☁️</div>

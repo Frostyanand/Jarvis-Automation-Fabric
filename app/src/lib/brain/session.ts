@@ -92,6 +92,7 @@ export class Brain {
       try {
         const recalled = (await this.memory.recall(userText, mode)).trim();
         if (recalled) memory = `## What you remember\n${recalled}`;
+        else if (mode === "command") memory = "## Memory\nConnected across conversations (no matching past items for this turn).";
       } catch {
         /* memory is optional */
       }
