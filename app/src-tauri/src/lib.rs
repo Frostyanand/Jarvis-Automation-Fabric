@@ -349,6 +349,10 @@ fn registry_files() -> Result<Vec<RegistryFile>, String> {
     let mut out = Vec::new();
     let mut budget: usize = 6_000_000;
     collect_files(&root.join("registry"), &root, &["json", "md"], &mut out, &mut budget);
+    let mods_json = root.join("modules").join("modules.json");
+    if let Ok(text) = std::fs::read_to_string(&mods_json) {
+        out.push(RegistryFile { path: "modules/modules.json".to_string(), text });
+    }
     if let Ok(rd) = std::fs::read_dir(root.join("modules")) {
         for m in rd.flatten() {
             let f = m.path().join("jarvis_capabilities.json");

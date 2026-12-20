@@ -407,6 +407,7 @@ export const tauriBackend: AgentBackend = {
             try {
               const ans = await research.quick(call.query, recent.map((m) => ({ role: m.role, content: m.text })));
               if (cancelled) return;
+              brain?.gate.markUntrusted();
               const qPrompt = quickResultPrompt(call, ans);
               brain?.capture({ kind: "capability", mode: "command", text: qPrompt.slice(0, 4000), capability: "research.quick", ok: true });
               onEvent({ type: "delegation", delegation: { ...d, status: "done", progress: 1 } });

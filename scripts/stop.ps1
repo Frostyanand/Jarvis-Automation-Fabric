@@ -10,6 +10,9 @@ if (Test-Path $routerStop) { & $routerStop }
 $cbStop = Join-Path $JarvisRoot "modules\cli-bridge\STOP.bat"
 if (Test-Path $cbStop) { & $cbStop }
 
+$resStop = Join-Path $JarvisRoot "modules\research-engine\STOP.bat"
+if (Test-Path $resStop) { & $resStop }
+
 $plexoStop = Join-Path $JarvisRoot "modules\plexo\STOP.bat"
 if (Test-Path $plexoStop) { & $plexoStop }
 
