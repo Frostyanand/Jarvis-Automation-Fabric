@@ -111,7 +111,9 @@ export class StreamFilter {
       }
       const lt = this.held.indexOf("<");
       const lb = this.held.indexOf("[");
-      const next = lt >= 0 && lb >= 0 ? Math.min(lt, lb) : Math.max(lt, lb);
+      const bt = this.held.indexOf("`");
+      const candidates = [lt, lb, bt].filter((i) => i >= 0);
+      const next = candidates.length ? Math.min(...candidates) : -1;
       if (next < 0) {
         this.out(this.held);
         this.held = "";
@@ -121,6 +123,41 @@ export class StreamFilter {
       this.held = this.held.slice(next);
       const ch = this.held[0];
       const rest = this.held.slice(1).toLowerCase();
+
+      if (ch === "`") {
+        // Drop orphan backticks/code fences wrapping a tool tag (e.g. "`\n<call ...>`").
+        const m = /^(`+\s*)([\s\S]*)$/.exec(this.held);
+        const fence = m ? m[1] : "`";
+        const after = m ? m[2] : "";
+        const afterLow = after.toLowerCase();
+        if (!after) {
+          if (fence.length < 16) return;
+        } else if (after[0] === "<") {
+          const inner = afterLow.slice(1);
+          const partialTag = NAMES.some((n) => n.startsWith(inner) || inner.startsWith(n) || ("/" + n).startsWith(inner));
+          if (partialTag && !afterLow.startsWith("</")) {
+            // Confirm `<tag` + delimiter if complete, else wait for more chars.
+            const confirmed = NAMES.some((n) => inner.startsWith(n) && inner.length > n.length && /[\s>\/]/.test(inner[n.length]));
+            if (confirmed) {
+              this.held = after;
+              continue;
+            }
+            if (after.length < 12) return;
+          }
+        } else if (afterLow.startsWith("[")) {
+          const inner = afterLow.slice(1);
+          if (BRACKET_TAG_RE.test(after.slice(1))) {
+            this.held = after;
+            continue;
+          }
+          if ((couldMatchPrefix(inner, BRACKET_OPEN_CANDIDATES) || /^research(?:\s+[a-z0-9_="'\-\s]*)$/.test(inner)) && after.length < 80) {
+            return;
+          }
+        }
+        this.out(fence);
+        this.held = after;
+        continue;
+      }
 
       if (ch === "[") {
         // Guard against 9B writing `[research mode="quick">...</research>` or hallucinating `[research result]...`.

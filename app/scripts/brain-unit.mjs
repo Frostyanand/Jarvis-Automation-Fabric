@@ -72,6 +72,20 @@ for (const chunks of [["Sure. <ca", 'll id="audio.speak">{"te', 'xt":"x"}</ca', 
   f.flush();
   assert(seen === "Hi [research paper] [1] " && closed === "research", `StreamFilter keeps normal brackets and halts bracket tag ${JSON.stringify({ seen, closed })}`);
 }
+{
+  let seen = "", closed = "";
+  const f = new B.StreamFilter((t) => (seen += t), (k) => (closed = k));
+  ["Checking audio.\n`", "\n<call id=\"audio.voices\">{}</call>`"].forEach((c) => f.push(c));
+  f.flush();
+  assert(seen === "Checking audio.\n" && closed === "call", `StreamFilter drops orphan backtick fence before tool tag ${JSON.stringify({ seen, closed })}`);
+}
+{
+  let seen = "";
+  const f = new B.StreamFilter((t) => (seen += t));
+  ["Use `npm test` ok."].forEach((c) => f.push(c));
+  f.flush();
+  assert(seen === "Use `npm test` ok.", `StreamFilter preserves normal inline backticks ${JSON.stringify(seen)}`);
+}
 assert(B.trimAfterClosedToolTag('Hi <research mode="quick">x</research>\n[research result] junk') === 'Hi <research mode="quick">x</research>', "trimAfterClosedToolTag clips post-tag junk");
 
 // ---- gate
