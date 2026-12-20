@@ -3,7 +3,7 @@ import type { Mode } from "../state/types";
 
 const core = () => import("@tauri-apps/api/core");
 
-async function corePost(path: string, body: unknown, timeoutMs = 90_000): Promise<{ ok: boolean; status: number; body?: string }> {
+async function corePost(path: string, body: unknown, timeoutMs = 60_000): Promise<{ ok: boolean; status: number; body?: string }> {
   const { invoke } = await core();
   const r = (await invoke("local_request", {
     port: 11440,
@@ -15,10 +15,26 @@ async function corePost(path: string, body: unknown, timeoutMs = 90_000): Promis
   return { ok: r.ok, status: r.status, body: r.body ?? undefined };
 }
 
-let activeAudio: HTMLAudioElement | null = null;
-let activeUrl: string | null = null;
+let playCtx: AudioContext | null = null;
+let activeSrc: AudioBufferSourceNode | null = null;
+let playingPath: string | null = null;
 let playEpoch = 0;
 let lastToolAudioMs = 0;
+const listeners = new Set<(path: string | null) => void>();
+
+function notifyPlaying(path: string | null) {
+  playingPath = path;
+  for (const cb of listeners) cb(path);
+}
+
+export function getPlayingPath(): string | null {
+  return playingPath;
+}
+
+export function subscribePlayback(cb: (path: string | null) => void): () => void {
+  listeners.add(cb);
+  return () => listeners.delete(cb);
+}
 
 /** Track explicit `audio.speak` tool playback so the turn doesn't double-speak afterward. */
 export function markToolAudio(): void {
@@ -29,29 +45,79 @@ export function spokeFromToolRecently(withinMs = 15_000): boolean {
   return Date.now() - lastToolAudioMs < withinMs;
 }
 
-/** Immediately stop any playing TTS audio clip and prevent in-flight speech from auto-playing. */
+/** Immediately stop any playing TTS/voice clip and prevent in-flight speech from auto-playing. */
 export function stopPlayback() {
   playEpoch++;
-  if (activeAudio) {
+  if (activeSrc) {
     try {
-      activeAudio.pause();
-      activeAudio.src = "";
+      activeSrc.onended = null;
+      activeSrc.stop();
+      activeSrc.disconnect();
     } catch {
       /* ignore */
     }
-    activeAudio = null;
+    activeSrc = null;
   }
-  if (activeUrl) {
-    try {
-      URL.revokeObjectURL(activeUrl);
-    } catch {
-      /* ignore */
-    }
-    activeUrl = null;
-  }
+  notifyPlaying(null);
 }
 
-/** Play a WAV file located inside `workspaces/audio-engine` via the desktop shell. */
+/** Decode RIFF WAV (`PCM_16`/`24`/`32` or `IEEE_FLOAT` 32-bit as written by soundfile) into an AudioBuffer. */
+async function decodeWav(ctx: AudioContext, raw: Uint8Array): Promise<AudioBuffer> {
+  const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  if (raw.byteLength >= 44 && dv.getUint32(0, false) === 0x52494646 && dv.getUint32(8, false) === 0x57415645) {
+    let off = 12;
+    let audioFmt = 0;
+    let channels = 1;
+    let sampleRate = 24000;
+    let bits = 16;
+    let dataOff = -1;
+    let dataLen = 0;
+    while (off + 8 <= raw.byteLength) {
+      const id = dv.getUint32(off, false);
+      const size = dv.getUint32(off + 4, true);
+      const next = off + 8 + size + (size & 1);
+      if (id === 0x666d7420 && off + 24 <= raw.byteLength) {
+        audioFmt = dv.getUint16(off + 8, true);
+        channels = Math.max(1, dv.getUint16(off + 10, true));
+        sampleRate = Math.max(8000, dv.getUint32(off + 12, true));
+        bits = dv.getUint16(off + 22, true);
+      } else if (id === 0x64617461) {
+        dataOff = off + 8;
+        dataLen = Math.min(size, raw.byteLength - dataOff);
+        break;
+      }
+      off = next;
+    }
+    if (dataOff >= 0 && dataLen > 0 && (audioFmt === 1 || audioFmt === 3)) {
+      const bytesPerSample = bits / 8;
+      const frames = Math.floor(dataLen / (channels * bytesPerSample));
+      if (frames > 0) {
+        const ab = ctx.createBuffer(channels, frames, sampleRate);
+        for (let ch = 0; ch < channels; ch++) {
+          const dst = ab.getChannelData(ch);
+          for (let i = 0; i < frames; i++) {
+            const p = dataOff + (i * channels + ch) * bytesPerSample;
+            if (audioFmt === 3 && bits === 32) {
+              dst[i] = dv.getFloat32(p, true);
+            } else if (audioFmt === 1 && bits === 16) {
+              dst[i] = dv.getInt16(p, true) / 32768;
+            } else if (audioFmt === 1 && bits === 32) {
+              dst[i] = dv.getInt32(p, true) / 2147483648;
+            } else if (audioFmt === 1 && bits === 8) {
+              dst[i] = (dv.getUint8(p) - 128) / 128;
+            }
+          }
+        }
+        return ab;
+      }
+    }
+  }
+  const copy = new ArrayBuffer(raw.byteLength);
+  new Uint8Array(copy).set(raw);
+  return ctx.decodeAudioData(copy);
+}
+
+/** Play any WAV file inside `workspaces/audio-engine` via WebAudio (supports both PCM16 & 32-bit Float WAV). */
 export async function playWavPath(audioPath: string, epoch = ++playEpoch): Promise<void> {
   if (!isTauri() || !audioPath.trim()) return;
   const { invoke } = await core();
@@ -59,27 +125,29 @@ export async function playWavPath(audioPath: string, epoch = ++playEpoch): Promi
   if (epoch !== playEpoch) return;
   stopPlayback();
   const myEpoch = ++playEpoch;
-  const blob = new Blob([new Uint8Array(bytes)], { type: "audio/wav" });
-  const url = URL.createObjectURL(blob);
-  const el = new Audio(url);
-  activeAudio = el;
-  activeUrl = url;
-  const cleanup = () => {
-    if (activeAudio === el) activeAudio = null;
-    if (activeUrl === url) activeUrl = null;
+  if (!playCtx || playCtx.state === "closed") {
+    playCtx = new AudioContext();
+  }
+  if (playCtx.state === "suspended") {
+    await playCtx.resume().catch(() => {});
+  }
+  const ab = await decodeWav(playCtx, new Uint8Array(bytes));
+  if (myEpoch !== playEpoch) return;
+  const src = playCtx.createBufferSource();
+  src.buffer = ab;
+  src.connect(playCtx.destination);
+  activeSrc = src;
+  notifyPlaying(audioPath);
+  src.onended = () => {
+    if (activeSrc === src) activeSrc = null;
+    if (playingPath === audioPath) notifyPlaying(null);
     try {
-      URL.revokeObjectURL(url);
+      src.disconnect();
     } catch {
       /* ignore */
     }
   };
-  el.addEventListener("ended", cleanup, { once: true });
-  el.addEventListener("error", cleanup, { once: true });
-  if (myEpoch !== playEpoch) {
-    cleanup();
-    return;
-  }
-  await el.play().catch(cleanup);
+  src.start();
 }
 
 /** Strip markdown, code blocks, links, and citation tags into clean spoken prose. */
@@ -102,10 +170,13 @@ export function stripForSpeech(text: string): string {
 }
 
 /** Synthesize with Kokoro CPU INT8 (`0 MB VRAM`) and play through speakers without offloading Master. */
-export async function speakText(text: string, mode: Mode): Promise<void> {
-  if (!isTauri()) return;
+export async function speakText(
+  text: string,
+  mode: Mode,
+): Promise<{ audioPath: string; durationSec: number } | null> {
+  if (!isTauri()) return null;
   const spoken = stripForSpeech(text);
-  if (!spoken) return;
+  if (!spoken) return null;
   const epoch = ++playEpoch;
   const r = await corePost(
     "/modules/audio-engine/api/v1/tts",
@@ -118,15 +189,20 @@ export async function speakText(text: string, mode: Mode): Promise<void> {
     },
     120_000,
   );
-  if (!r.ok || !r.body || epoch !== playEpoch) return;
+  if (!r.ok || !r.body) return null;
   let audioPath = "";
+  let durationSec = 0;
   try {
-    const j = JSON.parse(r.body) as { audio_path?: string };
+    const j = JSON.parse(r.body) as { audio_path?: string; duration_s?: number };
     audioPath = j.audio_path ?? "";
+    durationSec = Number(j.duration_s ?? 0);
   } catch {
-    return;
+    return null;
   }
-  if (audioPath && epoch === playEpoch) await playWavPath(audioPath, epoch);
+  if (audioPath && epoch === playEpoch) {
+    await playWavPath(audioPath, epoch).catch(() => {});
+  }
+  return audioPath ? { audioPath, durationSec } : null;
 }
 
 /** Encode mono float32 samples resampled to 16 kHz PCM16 RIFF WAV. */
@@ -200,8 +276,6 @@ export class MicRecorder {
         lastErr = e;
       }
     }
-    // Windows default (e.g. sleeping Bluetooth HFP headset) often throws NotReadableError;
-    // try every enumerated audioinput device preferring built-in array/laptop mics first.
     if (md.enumerateDevices) {
       const devs = (await md.enumerateDevices().catch(() => []))
         .filter((d) => d.kind === "audioinput" && d.deviceId && d.deviceId !== "default" && d.deviceId !== "communications");
@@ -257,7 +331,7 @@ export class MicRecorder {
     this.gain.connect(this.ctx.destination);
   }
 
-  async stop(): Promise<Uint8Array> {
+  async stop(): Promise<{ wavBytes: Uint8Array; durationSec: number }> {
     const chunks = this.chunks;
     const sr = this.sampleRate;
     this.cleanup();
@@ -273,7 +347,7 @@ export class MicRecorder {
     if (durSec < 0.25 || rms < 0.0015) {
       throw new Error("No speech detected — speak closer or hold the mic a bit longer.");
     }
-    return encodeWav16k(chunks, sr);
+    return { wavBytes: encodeWav16k(chunks, sr), durationSec: Math.round(durSec * 10) / 10 };
   }
 
   cancel(): void {
@@ -305,21 +379,26 @@ export class MicRecorder {
   }
 }
 
-/** Save clip into `workspaces/audio-engine/cache/mic` and transcribe on CPU (`0 MB VRAM`). */
-export async function transcribeAudio(wavBytes: Uint8Array): Promise<string> {
+export async function saveTempWav(wavBytes: Uint8Array): Promise<string> {
   if (!isTauri()) throw new Error("Voice input requires the Jarvis desktop app.");
   const { invoke } = await core();
-  const audioPath = (await invoke("write_temp_wav", { bytes: Array.from(wavBytes) })) as string;
-    for (const model_id of ["studio/faster-whisper-small", "studio/qwen3-asr-0.6b-int8"]) {
-      const r = await corePost(
-        "/modules/audio-engine/api/v1/transcribe",
-        { audio_path: audioPath, model_id, device: "cpu", language: "en", use_vad: false },
-        90_000,
-      );
-      if (r.ok && r.body) {
-        const j = JSON.parse(r.body) as { text?: string };
-        return (j.text ?? "").trim();
-      }
+  return (await invoke("write_temp_wav", { bytes: Array.from(wavBytes) })) as string;
+}
+
+export async function transcribePath(audioPath: string): Promise<string> {
+  if (!isTauri()) throw new Error("Voice input requires the Jarvis desktop app.");
+  let lastErr = "Audio engine could not transcribe on CPU right now.";
+  for (const model_id of ["studio/faster-whisper-small", "studio/qwen3-asr-0.6b-int8"]) {
+    const r = await corePost(
+      "/modules/audio-engine/api/v1/transcribe",
+      { audio_path: audioPath, model_id, device: "cpu", language: "en", use_vad: false },
+      45_000,
+    );
+    if (r.ok && r.body) {
+      const j = JSON.parse(r.body) as { text?: string };
+      return (j.text ?? "").trim();
     }
-    throw new Error("Audio engine could not transcribe on CPU right now.");
+    if (r.body) lastErr = `${model_id} (${r.status}): ${r.body.slice(0, 120)}`;
+  }
+  throw new Error(lastErr);
 }

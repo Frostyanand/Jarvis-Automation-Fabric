@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Composer } from "../../components/Composer";
 import { TrashIcon } from "../../components/icons";
 import { Markdown } from "../../components/Markdown";
+import { VoiceNote } from "../../components/VoiceNote";
 import { useTelemetry, type ModuleStatus } from "../../lib/fabric";
 import { useStore } from "../../state/store";
 import type { CommandPhase, Delegation } from "../../state/types";
@@ -19,7 +20,7 @@ const PHASE_LABEL: Record<CommandPhase, string> = {
 const fmt = (t: number) => new Date(t).toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 export function CommandView() {
-  const { s, dispatch } = useStore();
+  const { s, dispatch, cancelVoice, retryVoice, removeVoiceMsg } = useStore();
   const st = s.settings;
   const msgs = s.messages.command;
   const list = useRef<HTMLDivElement>(null);
@@ -150,6 +151,14 @@ export function CommandView() {
                 </details>
               )}
               <div className="cmd-msg-body">
+                {m.audio && (
+                  <VoiceNote
+                    clip={m.audio}
+                    onCancel={() => cancelVoice("command", m.id)}
+                    onRetry={() => retryVoice("command", m.id)}
+                    onRemove={() => removeVoiceMsg("command", m.id)}
+                  />
+                )}
                 {m.text ? m.role === "assistant" ? <Markdown text={m.text} /> : m.text : m.pending ? <Scramble /> : null}
                 {m.pending && m.text && <span className="caret" />}
               </div>

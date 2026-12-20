@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef } from "react";
 import { mockBackend, type AgentBackend } from "../lib/agent";
-import { speakText, spokeFromToolRecently, stopPlayback } from "../lib/audio";
+import { saveTempWav, speakText, spokeFromToolRecently, stopPlayback, transcribePath } from "../lib/audio";
 import { isTauri } from "../lib/fabric";
 import { ensureMode, onRuntimeStatus, runtimeConfig, tauriBackend, type RuntimeInfo } from "../lib/runtime";
 import {
@@ -36,6 +36,7 @@ type Action =
   | { t: "settings"; patch: Partial<Settings> }
   | { t: "push"; mode: Mode; msg: ChatMessage }
   | { t: "patchMsg"; mode: Mode; id: string; patch: Partial<ChatMessage> }
+  | { t: "removeMsg"; mode: Mode; id: string }
   | { t: "upsertDelegation"; mode: Mode; id: string; d: Delegation }
   | { t: "clear"; mode: Mode }
   | { t: "cmdPhase"; p: CommandPhase }
@@ -79,8 +80,16 @@ function load(): State {
       theme: saved.theme ?? base.theme,
       settings: { ...DEFAULT_SETTINGS, ...(saved.settings ?? {}) },
       messages: {
-        command: (saved.messages?.command ?? []).map((m: ChatMessage) => ({ ...m, pending: false })),
-        companion: (saved.messages?.companion ?? []).map((m: ChatMessage) => ({ ...m, pending: false })),
+        command: (saved.messages?.command ?? []).map((m: ChatMessage) => ({
+          ...m,
+          pending: false,
+          audio: m.audio?.status === "transcribing" ? { ...m.audio, status: "cancelled" } : m.audio,
+        })),
+        companion: (saved.messages?.companion ?? []).map((m: ChatMessage) => ({
+          ...m,
+          pending: false,
+          audio: m.audio?.status === "transcribing" ? { ...m.audio, status: "cancelled" } : m.audio,
+        })),
       },
     };
   } catch {
@@ -105,6 +114,11 @@ function reducer(s: State, a: Action): State {
           ...s.messages,
           [a.mode]: s.messages[a.mode].map((m) => (m.id === a.id ? { ...m, ...a.patch } : m)),
         },
+      };
+    case "removeMsg":
+      return {
+        ...s,
+        messages: { ...s.messages, [a.mode]: s.messages[a.mode].filter((m) => m.id !== a.id) },
       };
     case "upsertDelegation":
       return {
@@ -147,6 +161,10 @@ interface Ctx {
   s: State;
   dispatch: React.Dispatch<Action>;
   send: (text: string, opts?: { speak?: boolean }) => void;
+  sendVoice: (wavBytes: Uint8Array, durationSec: number) => Promise<void>;
+  cancelVoice: (mode: Mode, id: string) => void;
+  retryVoice: (mode: Mode, id: string) => void;
+  removeVoiceMsg: (mode: Mode, id: string) => void;
   stop: () => void;
 }
 
@@ -160,6 +178,8 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
   stateRef.current = s;
   const cancelRef = useRef<Record<Mode, (() => void) | null>>({ command: null, companion: null });
   const speakQueueRef = useRef<Record<Mode, boolean>>({ command: false, companion: false });
+  const queuedUserIdRef = useRef<Record<Mode, string | undefined>>({ command: undefined, companion: undefined });
+  const voiceEpochsRef = useRef<Map<string, number>>(new Map());
 
   // Persist the durable parts.
   useEffect(() => {
@@ -234,15 +254,20 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
   }, [s.mode, s.booted]);
 
   const startTurn = useCallback(
-    (mode: Mode, rawText: string, speak = false) => {
+    (mode: Mode, rawText: string, speak = false, existingUserId?: string) => {
       const clean = rawText.trim();
       if (!clean || stateRef.current.busy[mode]) return;
       stateRef.current.busy[mode] = true;
       const shouldSpeak = () => (speak || stateRef.current.settings.voiceReplies) && !spokeFromToolRecently();
-      const user: ChatMessage = { id: uid(), role: "user", text: clean, at: Date.now() };
-      dispatch({ t: "push", mode, msg: user });
+      let history: ChatMessage[];
+      if (existingUserId) {
+        history = stateRef.current.messages[mode].map((m) => (m.id === existingUserId ? { ...m, text: clean } : m));
+      } else {
+        const user: ChatMessage = { id: uid(), role: "user", text: clean, at: Date.now() };
+        dispatch({ t: "push", mode, msg: user });
+        history = [...stateRef.current.messages[mode], user];
+      }
       dispatch({ t: "busy", mode, v: true });
-      const history = [...stateRef.current.messages[mode], user];
       const replyId = uid();
 
       if (mode === "command") {
@@ -283,7 +308,18 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
             dispatch({ t: "busy", mode, v: false });
             cancelRef.current.command = null;
             if (e.type === "done" && shouldSpeak() && buf.trim()) {
-              void speakText(buf, "command").catch(() => {});
+              void speakText(buf, "command")
+                .then((res) => {
+                  if (res?.audioPath) {
+                    dispatch({
+                      t: "patchMsg",
+                      mode,
+                      id: replyId,
+                      patch: { audio: { path: res.audioPath, durationSec: res.durationSec, status: "ready" } },
+                    });
+                  }
+                })
+                .catch(() => {});
             }
           }
         }, ctx);
@@ -353,7 +389,18 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
         dispatch({ t: "busy", mode, v: false });
         cancelRef.current.companion = null;
         if (shouldSpeak() && buf.trim()) {
-          void speakText(buf, "companion").catch(() => {});
+          void speakText(buf, "companion")
+            .then((res) => {
+              if (res?.audioPath) {
+                dispatch({
+                  t: "patchMsg",
+                  mode,
+                  id: replyId,
+                  patch: { audio: { path: res.audioPath, durationSec: res.durationSec, status: "ready" } },
+                });
+              }
+            })
+            .catch(() => {});
         }
         await sleep(1400);
         if (stateRef.current.companionPhase === "sent") {
@@ -374,6 +421,94 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
     [backend],
   );
 
+  const runVoiceTranscribe = useCallback(
+    async (mode: Mode, id: string, path: string, durationSec: number) => {
+      const nextEpoch = (voiceEpochsRef.current.get(id) ?? 0) + 1;
+      voiceEpochsRef.current.set(id, nextEpoch);
+      try {
+        const transcript = await transcribePath(path);
+        if (voiceEpochsRef.current.get(id) !== nextEpoch) return;
+        if (!transcript) {
+          dispatch({
+            t: "patchMsg",
+            mode,
+            id,
+            patch: { audio: { path, durationSec, status: "error", error: "No speech detected" } },
+          });
+          return;
+        }
+        dispatch({
+          t: "patchMsg",
+          mode,
+          id,
+          patch: { text: transcript, audio: { path, durationSec, status: "ready" } },
+        });
+        if (stateRef.current.busy[mode]) {
+          speakQueueRef.current[mode] = true;
+          queuedUserIdRef.current[mode] = id;
+          dispatch({ t: "queue", mode, text: transcript });
+        } else {
+          startTurn(mode, transcript, true, id);
+        }
+      } catch (e) {
+        if (voiceEpochsRef.current.get(id) !== nextEpoch) return;
+        const msg = e instanceof Error ? e.message : String(e);
+        dispatch({
+          t: "patchMsg",
+          mode,
+          id,
+          patch: { audio: { path, durationSec, status: "error", error: msg.slice(0, 80) } },
+        });
+      }
+    },
+    [startTurn],
+  );
+
+  const sendVoice = useCallback(
+    async (wavBytes: Uint8Array, durationSec: number) => {
+      const mode = stateRef.current.mode;
+      const path = await saveTempWav(wavBytes);
+      const id = uid();
+      dispatch({
+        t: "push",
+        mode,
+        msg: { id, role: "user", text: "", at: Date.now(), audio: { path, durationSec, status: "transcribing" } },
+      });
+      void runVoiceTranscribe(mode, id, path, durationSec);
+    },
+    [runVoiceTranscribe],
+  );
+
+  const cancelVoice = useCallback((mode: Mode, id: string) => {
+    const prev = voiceEpochsRef.current.get(id) ?? 0;
+    voiceEpochsRef.current.set(id, prev + 1);
+    const cur = stateRef.current.messages[mode].find((m) => m.id === id);
+    if (cur?.audio) {
+      dispatch({ t: "patchMsg", mode, id, patch: { audio: { ...cur.audio, status: "cancelled" } } });
+    }
+  }, []);
+
+  const retryVoice = useCallback(
+    (mode: Mode, id: string) => {
+      const cur = stateRef.current.messages[mode].find((m) => m.id === id);
+      if (!cur?.audio) return;
+      dispatch({
+        t: "patchMsg",
+        mode,
+        id,
+        patch: { audio: { ...cur.audio, status: "transcribing", error: undefined } },
+      });
+      void runVoiceTranscribe(mode, id, cur.audio.path, cur.audio.durationSec);
+    },
+    [runVoiceTranscribe],
+  );
+
+  const removeVoiceMsg = useCallback((mode: Mode, id: string) => {
+    const prev = voiceEpochsRef.current.get(id) ?? 0;
+    voiceEpochsRef.current.set(id, prev + 1);
+    dispatch({ t: "removeMsg", mode, id });
+  }, []);
+
   const send = useCallback(
     (text: string, opts?: { speak?: boolean }) => {
       const mode = stateRef.current.mode;
@@ -382,6 +517,7 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
       if (stateRef.current.busy[mode]) {
         const prev = stateRef.current.queued[mode];
         if (opts?.speak) speakQueueRef.current[mode] = true;
+        queuedUserIdRef.current[mode] = undefined;
         dispatch({ t: "queue", mode, text: prev ? `${prev}\n${clean}` : clean });
         return;
       }
@@ -396,9 +532,11 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
       const nextText = s.queued[m];
       if (!s.busy[m] && nextText) {
         const sp = speakQueueRef.current[m];
+        const qUid = queuedUserIdRef.current[m];
         speakQueueRef.current[m] = false;
+        queuedUserIdRef.current[m] = undefined;
         dispatch({ t: "queue", mode: m, text: null });
-        startTurn(m, nextText, sp);
+        startTurn(m, nextText, sp, qUid);
       }
     }
   }, [s.busy.command, s.busy.companion, s.queued.command, s.queued.companion, startTurn]);
@@ -406,13 +544,17 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
   const stop = useCallback(() => {
     const mode = stateRef.current.mode;
     speakQueueRef.current[mode] = false;
+    queuedUserIdRef.current[mode] = undefined;
     stopPlayback();
     dispatch({ t: "queue", mode, text: null });
     cancelRef.current[mode]?.();
     cancelRef.current[mode] = null;
   }, []);
 
-  const value = useMemo(() => ({ s, dispatch, send, stop }), [s, send, stop]);
+  const value = useMemo(
+    () => ({ s, dispatch, send, sendVoice, cancelVoice, retryVoice, removeVoiceMsg, stop }),
+    [s, send, sendVoice, cancelVoice, retryVoice, removeVoiceMsg, stop],
+  );
   return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>;
 }
 

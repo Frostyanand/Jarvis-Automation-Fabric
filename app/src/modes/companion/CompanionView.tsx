@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Composer } from "../../components/Composer";
+import { VoiceNote } from "../../components/VoiceNote";
 import { useStore } from "../../state/store";
 import type { CompanionPhase } from "../../state/types";
 import { CompanionAvatar, CozyRoom, resolveTod } from "./scenes/CozyRoom";
@@ -23,7 +24,7 @@ function greeting() {
 }
 
 export function CompanionView() {
-  const { s, dispatch } = useStore();
+  const { s, dispatch, cancelVoice, retryVoice, removeVoiceMsg } = useStore();
   const st = s.settings;
   const msgs = s.messages.companion;
   const list = useRef<HTMLDivElement>(null);
@@ -106,6 +107,14 @@ export function CompanionView() {
               <div key={m.id} className={`cz-row ${m.role}` + (grouped ? " grouped" : "")}>
                 {m.role === "assistant" && !grouped && <CompanionAvatar palette={st.palette} skin={st.skin} size={30} />}
                 <div className="cz-bubble">
+                  {m.audio && (
+                    <VoiceNote
+                      clip={m.audio}
+                      onCancel={() => cancelVoice("companion", m.id)}
+                      onRetry={() => retryVoice("companion", m.id)}
+                      onRemove={() => removeVoiceMsg("companion", m.id)}
+                    />
+                  )}
                   {m.text}
                   {m.pending && <span className="caret" />}
                 </div>

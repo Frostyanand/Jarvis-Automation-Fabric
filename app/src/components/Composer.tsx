@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { MicRecorder, stopPlayback, transcribeAudio } from "../lib/audio";
+import { MicRecorder, stopPlayback } from "../lib/audio";
 import { prefetchMemory } from "../lib/runtime";
 import { useStore } from "../state/store";
 import { MicIcon, SendIcon, StopIcon } from "./icons";
 
 export function Composer({ placeholder }: { placeholder: string }) {
-  const { s, send, stop, dispatch } = useStore();
+  const { s, send, sendVoice, stop, dispatch } = useStore();
   const [text, setText] = useState("");
   const [listening, setListening] = useState(false);
-  const [transcribing, setTranscribing] = useState(false);
   const [hint, setHint] = useState("");
   const ta = useRef<HTMLTextAreaElement>(null);
   const recRef = useRef<MicRecorder | null>(null);
@@ -46,8 +45,15 @@ export function Composer({ placeholder }: { placeholder: string }) {
     setText("");
   };
 
+  const cancelListening = () => {
+    recRef.current?.cancel();
+    recRef.current = null;
+    setListening(false);
+    if (s.mode === "command" && !busy) dispatch({ t: "cmdPhase", p: "idle" });
+    showHint("Recording discarded.", 2000);
+  };
+
   const toggleMic = async () => {
-    if (transcribing) return;
     if (!listening) {
       stopPlayback();
       const rec = new MicRecorder();
@@ -57,7 +63,7 @@ export function Composer({ placeholder }: { placeholder: string }) {
         setListening(true);
         if (s.mode === "command") dispatch({ t: "cmdPhase", p: "listening" });
         const dev = rec.deviceLabel ? ` (${rec.deviceLabel.slice(0, 36)})` : "";
-        showHint(`Listening${dev}… click the mic again to send`, 0);
+        showHint(`Listening${dev}… click mic to send`, 0);
       } catch (e) {
         recRef.current = null;
         showHint(`Mic unavailable: ${e instanceof Error ? e.message : String(e)}`, 4500);
@@ -66,32 +72,34 @@ export function Composer({ placeholder }: { placeholder: string }) {
     }
 
     setListening(false);
-    setTranscribing(true);
-    if (s.mode === "command") dispatch({ t: "cmdPhase", p: "thinking" });
-    showHint("Transcribing on CPU…", 0);
+    if (s.mode === "command" && !busy) dispatch({ t: "cmdPhase", p: "idle" });
+    showHint("", 0);
     try {
-      const wav = await recRef.current!.stop();
+      const { wavBytes, durationSec } = await recRef.current!.stop();
       recRef.current = null;
-      const transcript = await transcribeAudio(wav);
-      if (transcript) {
-        showHint("", 0);
-        send(transcript, { speak: true });
-      } else {
-        if (s.mode === "command" && !busy) dispatch({ t: "cmdPhase", p: "idle" });
-        showHint("Didn't catch any speech — try again.", 3000);
-      }
+      await sendVoice(wavBytes, durationSec);
     } catch (e) {
       recRef.current = null;
-      if (s.mode === "command" && !busy) dispatch({ t: "cmdPhase", p: "idle" });
-      showHint(`Voice transcription failed: ${e instanceof Error ? e.message : String(e)}`, 4500);
-    } finally {
-      setTranscribing(false);
+      showHint(e instanceof Error ? e.message : String(e), 3500);
     }
   };
 
   return (
     <div className="composer-wrap">
-      {queued ? (
+      {listening ? (
+        <div className="composer-queued">
+          <span>{hint || "Listening… click mic to send"}</span>
+          <button
+            type="button"
+            className="composer-queued-x"
+            onClick={cancelListening}
+            aria-label="Discard recording"
+            title="Discard recording"
+          >
+            ×
+          </button>
+        </div>
+      ) : queued ? (
         <div className="composer-queued">
           <span>Queued next: {queued}</span>
           <button

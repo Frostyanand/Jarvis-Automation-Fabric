@@ -26,11 +26,19 @@ export interface Delegation {
   progress: number; // 0..1
 }
 
+export interface VoiceClip {
+  path: string;
+  durationSec: number;
+  status: "transcribing" | "ready" | "error" | "cancelled";
+  error?: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   text: string;
   at: number;
+  audio?: VoiceClip;
   delegations?: Delegation[];
   reasoning?: string; // model thinking trace (Command)
   pending?: boolean; // still streaming
