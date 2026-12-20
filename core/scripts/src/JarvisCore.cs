@@ -3876,6 +3876,23 @@ namespace JarvisCore
                 {
                     resultObj = StopAllWorkers();
                 }
+                else if (method == "POST" && path == "/v1/shutdown")
+                {
+                    resultObj = StopAllWorkers();
+                    var th = new Thread(() =>
+                    {
+                        Thread.Sleep(150);
+                        try
+                        {
+                            string pidPath = Path.Combine(_coreRoot, "state", "core.pid");
+                            if (File.Exists(pidPath)) File.Delete(pidPath);
+                        }
+                        catch { }
+                        Environment.Exit(0);
+                    });
+                    th.IsBackground = true;
+                    th.Start();
+                }
                 else
                 {
                     status = 404;
@@ -4387,7 +4404,7 @@ namespace JarvisCore
             }
             if (cmd == "stop")
             {
-                try { HttpCall(string.Format("http://127.0.0.1:{0}/v1/runtime/stop-all", port), "POST", "{}", 5000); } catch { }
+                try { HttpCall(string.Format("http://127.0.0.1:{0}/v1/runtime/stop-all", port), "POST", "{}", 30000); } catch { }
                 string pidPath = Path.Combine(coreRoot, "state", "core.pid");
                 if (File.Exists(pidPath))
                 {

@@ -465,6 +465,48 @@ fn chat_cancel(id: String) {
     runtime::cancel(&id);
 }
 
+/// Evict all workers/modules through Core (`/v1/shutdown`) and sweep any stragglers via `scripts/stop.ps1`.
+fn shutdown_fabric(root: &Path) {
+    if probe(11440, "/health").ok {
+        let _ = request(11440, "POST", "/v1/shutdown", "{}", 25_000);
+        for _ in 0..20 {
+            if !probe(11440, "/health").ok {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    // Fallback sweep if Core or any orphaned module port is still alive.
+    let still_up = [11440u16, 11442, 11460, 11470, 11465, 11437, 11497]
+        .iter()
+        .any(|p| connect_check(*p));
+    if still_up {
+        let stop_ps1 = root.join("scripts").join("stop.ps1");
+        if stop_ps1.exists() {
+            let shell = if cfg!(windows) { "powershell" } else { "pwsh" };
+            let mut c = Command::new(shell);
+            c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                .arg(&stop_ps1)
+                .current_dir(root)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                c.creation_flags(CREATE_NO_WINDOW);
+            }
+            let _ = c.status();
+        }
+    }
+}
+
+fn connect_check(port: u16) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    TcpStream::connect_timeout(&addr, Duration::from_millis(120)).is_ok()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     runtime::spawn_heartbeat();
@@ -494,9 +536,9 @@ pub fn run() {
         .run(|_app, event| {
             if let tauri::RunEvent::Exit = event {
                 mcp::shutdown_all();
-                // Free the GPU for the rest of the fabric.
                 if let Some(root) = jarvis_root() {
                     runtime::release_all(&root);
+                    shutdown_fabric(&root);
                 }
             }
         });

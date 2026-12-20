@@ -213,6 +213,17 @@ export class MicRecorder {
     const sr = this.sampleRate;
     this.cleanup();
     if (!chunks.length) throw new Error("No microphone audio captured.");
+    let total = 0;
+    let sumSq = 0;
+    for (const c of chunks) {
+      total += c.length;
+      for (let i = 0; i < c.length; i++) sumSq += c[i] * c[i];
+    }
+    const durSec = total / Math.max(1, sr);
+    const rms = total > 0 ? Math.sqrt(sumSq / total) : 0;
+    if (durSec < 0.25 || rms < 0.0015) {
+      throw new Error("No speech detected — speak closer or hold the mic a bit longer.");
+    }
     return encodeWav16k(chunks, sr);
   }
 
@@ -250,16 +261,16 @@ export async function transcribeAudio(wavBytes: Uint8Array): Promise<string> {
   if (!isTauri()) throw new Error("Voice input requires the Jarvis desktop app.");
   const { invoke } = await core();
   const audioPath = (await invoke("write_temp_wav", { bytes: Array.from(wavBytes) })) as string;
-  for (const model_id of ["studio/qwen3-asr-0.6b-int8", "studio/faster-whisper-small"]) {
-    const r = await corePost(
-      "/modules/audio-engine/api/v1/transcribe",
-      { audio_path: audioPath, model_id, device: "cpu", language: "", use_vad: true },
-      90_000,
-    );
-    if (r.ok && r.body) {
-      const j = JSON.parse(r.body) as { text?: string };
-      return (j.text ?? "").trim();
+    for (const model_id of ["studio/faster-whisper-small", "studio/qwen3-asr-0.6b-int8"]) {
+      const r = await corePost(
+        "/modules/audio-engine/api/v1/transcribe",
+        { audio_path: audioPath, model_id, device: "cpu", language: "en", use_vad: false },
+        90_000,
+      );
+      if (r.ok && r.body) {
+        const j = JSON.parse(r.body) as { text?: string };
+        return (j.text ?? "").trim();
+      }
     }
-  }
-  throw new Error("Audio engine could not transcribe on CPU right now.");
+    throw new Error("Audio engine could not transcribe on CPU right now.");
 }
