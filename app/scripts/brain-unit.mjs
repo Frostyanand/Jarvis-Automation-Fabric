@@ -51,6 +51,28 @@ for (const chunks of [["Sure. <ca", 'll id="audio.speak">{"te', 'xt":"x"}</ca', 
   const expect = chunks.join("").replace(/<(call|read|research)(\s|>)[\s\S]*?<\/\1[^>]*>/g, "");
   assert(seen === expect, `StreamFilter ${JSON.stringify(seen)}`);
 }
+{
+  let seen = "", closed = "";
+  const f = new B.StreamFilter((t) => (seen += t), (k) => (closed = k));
+  ["Let me check.\n<research mode=\"quick\">bill status 2026</re", "search>\n[research result] fake 2023 answer"].forEach((c) => f.push(c));
+  f.flush();
+  assert(seen === "Let me check.\n" && closed === "research", `StreamFilter halts post-tag hallucination ${JSON.stringify({ seen, closed })}`);
+}
+{
+  let seen = "", closed = "";
+  const f = new B.StreamFilter((t) => (seen += t), (k) => (closed = k));
+  ["Hold on.\n[res", "earch result] fabricated text"].forEach((c) => f.push(c));
+  f.flush();
+  assert(seen === "Hold on.\n" && closed === "fabricated", `StreamFilter blocks standalone fabricated result ${JSON.stringify({ seen, closed })}`);
+}
+{
+  let seen = "", closed = "";
+  const f = new B.StreamFilter((t) => (seen += t), (k) => (closed = k));
+  ["Hi [research paper] [1] ", "[research mode=\"quick\">real q</research> trailing"].forEach((c) => f.push(c));
+  f.flush();
+  assert(seen === "Hi [research paper] [1] " && closed === "research", `StreamFilter keeps normal brackets and halts bracket tag ${JSON.stringify({ seen, closed })}`);
+}
+assert(B.trimAfterClosedToolTag('Hi <research mode="quick">x</research>\n[research result] junk') === 'Hi <research mode="quick">x</research>', "trimAfterClosedToolTag clips post-tag junk");
 
 // ---- gate
 const g = new B.Gate();

@@ -23,6 +23,7 @@ interface State {
   companionPhase: CompanionPhase;
   idleActivity: IdleActivity;
   busy: Record<Mode, boolean>;
+  queued: Record<Mode, string | null>;
   settingsOpen: boolean;
   booted: boolean;
   runtime: Record<Mode, RuntimeInfo>;
@@ -40,6 +41,7 @@ type Action =
   | { t: "compPhase"; p: CompanionPhase }
   | { t: "idle"; a: IdleActivity }
   | { t: "busy"; mode: Mode; v: boolean }
+  | { t: "queue"; mode: Mode; text: string | null }
   | { t: "settingsOpen"; v: boolean }
   | { t: "booted" }
   | { t: "runtime"; mode: Mode; info: Partial<RuntimeInfo>; replace?: boolean };
@@ -61,6 +63,7 @@ function load(): State {
     companionPhase: "idle",
     idleActivity: randomActivity(),
     busy: { command: false, companion: false },
+    queued: { command: null, companion: null },
     settingsOpen: false,
     booted: false,
     runtime: { command: { status: "none" }, companion: { status: "none" } },
@@ -125,6 +128,8 @@ function reducer(s: State, a: Action): State {
       return { ...s, idleActivity: a.a };
     case "busy":
       return { ...s, busy: { ...s.busy, [a.mode]: a.v } };
+    case "queue":
+      return { ...s, queued: { ...s.queued, [a.mode]: a.text } };
     case "settingsOpen":
       return { ...s, settingsOpen: a.v };
     case "booted":
@@ -226,11 +231,12 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
     };
   }, [s.mode, s.booted]);
 
-  const send = useCallback(
-    (text: string) => {
-      const mode = stateRef.current.mode;
-      if (stateRef.current.busy[mode] || !text.trim()) return;
-      const user: ChatMessage = { id: uid(), role: "user", text: text.trim(), at: Date.now() };
+  const startTurn = useCallback(
+    (mode: Mode, rawText: string) => {
+      const clean = rawText.trim();
+      if (!clean || stateRef.current.busy[mode]) return;
+      stateRef.current.busy[mode] = true;
+      const user: ChatMessage = { id: uid(), role: "user", text: clean, at: Date.now() };
       dispatch({ t: "push", mode, msg: user });
       dispatch({ t: "busy", mode, v: true });
       const history = [...stateRef.current.messages[mode], user];
@@ -359,8 +365,35 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
     [backend],
   );
 
+  const send = useCallback(
+    (text: string) => {
+      const mode = stateRef.current.mode;
+      const clean = text.trim();
+      if (!clean) return;
+      if (stateRef.current.busy[mode]) {
+        const prev = stateRef.current.queued[mode];
+        dispatch({ t: "queue", mode, text: prev ? `${prev}\n${clean}` : clean });
+        return;
+      }
+      startTurn(mode, clean);
+    },
+    [startTurn],
+  );
+
+  // Auto-dispatch queued follow-up message as soon as the active turn finishes.
+  useEffect(() => {
+    for (const m of ["command", "companion"] as const) {
+      const nextText = s.queued[m];
+      if (!s.busy[m] && nextText) {
+        dispatch({ t: "queue", mode: m, text: null });
+        startTurn(m, nextText);
+      }
+    }
+  }, [s.busy.command, s.busy.companion, s.queued.command, s.queued.companion, startTurn]);
+
   const stop = useCallback(() => {
     const mode = stateRef.current.mode;
+    dispatch({ t: "queue", mode, text: null });
     cancelRef.current[mode]?.();
     cancelRef.current[mode] = null;
   }, []);

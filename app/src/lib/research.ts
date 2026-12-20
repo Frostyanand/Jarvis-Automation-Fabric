@@ -80,7 +80,14 @@ export interface ResearchPlan {
 export const CORE_PORT = 11440;
 const BASE = "/modules/research-engine";
 
-const TAG = /<research((?:\s+[a-z]+\s*=\s*["']?[a-z]+["']?)*)\s*>([\s\S]*?)<\/research[^>]*>/i;
+const TAG = /[<[]research((?:\s+[a-z]+\s*=\s*["']?[a-z]+["']?)*)\s*>([\s\S]*?)<\/research[^>]*>/i;
+
+const PLACEHOLDER_RE = /^(?:complete standalone question(?: with names, dates,? and constraints)?|your (?:actual )?search query|full research brief|\.{3,})$/i;
+
+/** True when a small model literally copied template placeholder text inside a research tag. */
+export function isPlaceholderQuery(query: string): boolean {
+  return PLACEHOLDER_RE.test(query.trim());
+}
 
 /** Find the first research tag in model output. */
 export function parseResearchCall(text: string): ResearchCall | null {
@@ -100,7 +107,7 @@ export function parseResearchCall(text: string): ResearchCall | null {
 export function stripResearchTags(text: string): string {
   return text
     .replace(new RegExp(TAG.source, "gi"), "")
-    .replace(/<research[^>]*>[^<]*$/i, "")
+    .replace(/[<[]research[^>]*>[^<\[]*$/i, "")
     // A small model sometimes imitates the tool's reply ("[research result] ...") instead of waiting for it.
     // That text is fabricated: never show it.
     .replace(/^\s*\[research (result|started|failed)\][\s\S]*$/im, "")

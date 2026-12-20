@@ -10,6 +10,7 @@ export function Composer({ placeholder }: { placeholder: string }) {
   const [hint, setHint] = useState("");
   const ta = useRef<HTMLTextAreaElement>(null);
   const busy = s.busy[s.mode];
+  const queued = s.queued[s.mode];
 
   useEffect(() => {
     const el = ta.current;
@@ -23,7 +24,7 @@ export function Composer({ placeholder }: { placeholder: string }) {
   }, [s.mode]);
 
   const submit = () => {
-    if (!text.trim() || busy) return;
+    if (!text.trim()) return;
     send(text);
     setText("");
   };
@@ -43,7 +44,22 @@ export function Composer({ placeholder }: { placeholder: string }) {
 
   return (
     <div className="composer-wrap">
-      {hint && <div className="composer-hint">{hint}</div>}
+      {queued ? (
+        <div className="composer-queued">
+          <span>Queued next: {queued}</span>
+          <button
+            type="button"
+            className="composer-queued-x"
+            onClick={() => dispatch({ t: "queue", mode: s.mode, text: null })}
+            aria-label="Cancel queued message"
+            title="Cancel queued message"
+          >
+            ×
+          </button>
+        </div>
+      ) : (
+        hint && <div className="composer-hint">{hint}</div>
+      )}
       <form
         className={"composer" + (listening ? " listening" : "")}
         onSubmit={(e) => {
@@ -59,7 +75,7 @@ export function Composer({ placeholder }: { placeholder: string }) {
           ref={ta}
           rows={1}
           value={text}
-          placeholder={placeholder}
+          placeholder={busy ? "Busy — press Enter to queue next message…" : placeholder}
           onChange={(e) => {
             setText(e.target.value);
             prefetchMemory(s.mode, e.target.value);

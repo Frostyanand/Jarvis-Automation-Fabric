@@ -1,6 +1,6 @@
 import type { ChatMessage, Mode } from "../state/types";
 import type { AgentBackend, PromptContext } from "./agent";
-import { Brain, StreamFilter, stripCapTags, unwrapMcp, type Backend, type BrainHost, type FileEntry } from "./brain";
+import { Brain, StreamFilter, stripCapTags, trimAfterClosedToolTag, unwrapMcp, type Backend, type BrainHost, type FileEntry } from "./brain";
 import { isTauri, probe } from "./fabric";
 import { createAppMemory, type AppMemory, type MemTransport } from "./memoryClient";
 import {
@@ -11,6 +11,7 @@ import {
   classifyPlanReply,
   formatReport,
   hasFabricatedResult,
+  isPlaceholderQuery,
   noPlanPrompt,
   parseEditedPlan,
   parseResearchCall,
@@ -223,7 +224,7 @@ export const tauriBackend: AgentBackend = {
           name: ctx?.companionName ?? "Mira",
           activity: ACTIVITY_TEXT[ctx?.activity ?? ""] ?? "relaxing in your room",
           time_of_day: timeOfDay(now),
-          local_time: now.toLocaleString([], { weekday: "long", hour: "numeric", minute: "2-digit", month: "short", day: "numeric" }),
+          local_time: now.toLocaleString([], { weekday: "long", year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }),
           model: cfg.modes?.[mode]?.label ?? mode,
           fabric_state: mode === "command" ? await fabricState() : "",
         };
@@ -236,15 +237,34 @@ export const tauriBackend: AgentBackend = {
         if (cancelled) return;
         onEvent({ type: "thinking" });
 
-        /** One streamed model call. Command mode hides research tags from the visible stream. */
+        /** One streamed model call. Command mode hides tool tags and cuts generation as soon as a tool tag closes. */
         const streamOnce = (messages: Array<{ role: string; content: string }>) =>
           new Promise<{ text: string; error?: string }>((resolve) => {
             const id = Math.random().toString(36).slice(2) + Date.now().toString(36);
             currentId = id;
             let text = "";
-            const filter = new StreamFilter((t) => onEvent({ type: "delta", text: t }));
+            let done = false;
             let off: (() => void) | null = null;
+            const finish = (clipped: string, error?: string) => {
+              if (done) return;
+              done = true;
+              off?.();
+              resolve(error ? { text: clipped, error } : { text: clipped });
+            };
+            const filter = new StreamFilter(
+              (t) => onEvent({ type: "delta", text: t }),
+              mode === "command"
+                ? (kind) => {
+                    const out = kind === "fabricated"
+                      ? text.replace(/\s*\[research\s+(?:result|started)\][\s\S]*$/i, "")
+                      : trimAfterClosedToolTag(text);
+                    invoke("chat_cancel", { id }).catch(() => {});
+                    finish(out);
+                  }
+                : undefined,
+            );
             listen<Record<string, unknown>>("chat-event", (e) => {
+              if (done) return;
               const p = e.payload;
               if (p.id !== id) return;
               switch (p.type) {
@@ -264,20 +284,21 @@ export const tauriBackend: AgentBackend = {
                 case "done":
                   filter.flush();
                   if (p.tok_s) onEvent({ type: "stats", tokS: Number(p.tok_s) });
-                  off?.();
-                  resolve({ text });
+                  finish(text);
                   break;
                 case "error":
                   filter.flush();
-                  off?.();
-                  resolve({ text, error: String(p.message ?? "unknown error") });
+                  finish(text, String(p.message ?? "unknown error"));
                   break;
               }
             }).then((un) => {
+              if (done) {
+                un();
+                return;
+              }
               off = un;
               invoke("chat_stream", { id, mode, messages }).catch((err) => {
-                un();
-                resolve({ text, error: String(err) });
+                finish(text, String(err));
               });
             });
           });
@@ -366,6 +387,14 @@ export const tauriBackend: AgentBackend = {
             return;
           }
           const call = mode === "command" && round < 2 && !planShown ? parseResearchCall(r.text) : null;
+          if (call && call.mode !== "run" && isPlaceholderQuery(call.query)) {
+            convo = [
+              ...convo,
+              { role: "assistant", content: r.text },
+              { role: "user", content: "[system] Write the user's real search query inside <research mode=\"quick\">...</research>, not template placeholder words." },
+            ];
+            continue;
+          }
           if (!call && mode === "command" && hasFabricatedResult(r.text)) {
             onEvent({ type: "delta", text: "\n\n_(I started to answer without real search results; that part was discarded. Ask again to retry the lookup.)_" });
           }

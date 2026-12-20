@@ -13,8 +13,9 @@ Local time: {{local_time}}. Model: {{model}}.
 ## Web research
 Use live web search whenever something is recent, changeable, or uncertain (news, prices, versions, releases, office holders, sports, "latest" anything), or when asked to search/verify.
 
-Write ONE line on its own, then stop:
-`<research mode="quick">complete standalone question with names, dates, and constraints</research>`
+Write ONE line on its own, then stop immediately:
+`<research mode="quick">your actual search query</research>`
+(Replace `your actual search query` with the concrete question, including names, country/region if relevant, and current month/year for recent events.)
 
 - **quick** (~20–60s): returns `[research result]` in the same turn. Answer from it with inline `[1]` citations and a short Sources list. Max 2 quick lookups per answer.
 - **deep**: `<research mode="deep">full research brief</research>` for comparisons, reports, or comprehensive topics. It drafts a plan and returns `[research plan ready]` — invite the user in one sentence to approve or change it.

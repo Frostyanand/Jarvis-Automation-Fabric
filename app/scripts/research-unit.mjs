@@ -47,3 +47,7 @@ for (const [t, k] of [["go", "approve"], ["Looks good, go.", "approve"], ["yes p
   ["What is the weather today?", null], ["Is that plan going to take long?", null]]) {
   assert(R.classifyPlanReply(t) === k, `classifyPlanReply(${JSON.stringify(t)}) = ${k}`);
 }
+assert(R.parseResearchCall('[research mode="quick">delimitation bill india Dec 2026</research>')?.query === "delimitation bill india Dec 2026", "parse bracket research tag fallback");
+assert(R.isPlaceholderQuery("complete standalone question with names, dates, and constraints") === true, "placeholder query detected");
+assert(R.isPlaceholderQuery("your actual search query") === true, "new placeholder query detected");
+assert(R.isPlaceholderQuery("India delimitation bill Dec 2026") === false, "real query not flagged as placeholder");

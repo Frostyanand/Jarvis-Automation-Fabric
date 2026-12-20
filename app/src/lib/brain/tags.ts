@@ -56,35 +56,93 @@ export function stripCapTags(text: string): string {
 }
 
 const NAMES = ["research", "call", "read"];
+const BRACKET_TAG_RE = /^research(?:\s+[a-z]+\s*=\s*["']?[a-z]+["']?)*\s*>/i;
+const BRACKET_OPEN_CANDIDATES = ["research ", "research>"];
+const FAKE_RESULT_PREFIXES = ["research result]", "research started]"];
+
+function couldMatchPrefix(afterBracketLower: string, candidates: string[]): boolean {
+  return candidates.some((c) => c.startsWith(afterBracketLower));
+}
+
+/** Trim anything generated after the first closed tool tag (`</research>`, `</call>`, `</read>`). */
+export function trimAfterClosedToolTag(text: string): string {
+  const m = /<([\/])?(research|call|read)\b[\s\S]*?<\/\2[^>]*>/i.exec(text)
+    ?? /\[research(?:\s+[a-z]+\s*=\s*["']?[a-z]+["']?)*\s*>[\s\S]*?<\/research[^>]*>/i.exec(text);
+  return m ? text.slice(0, m.index + m[0].length) : text;
+}
 
 /**
  * Streaming filter that hides tool tags (`<research…>`, `<call…>`, `<read>`) from the visible stream while forwarding
  * everything else. A tag may arrive split across deltas, so anything that might still become one is held back.
+ *
+ * When `onToolClosed` is provided (live Command stream), closing an opened tool tag immediately halts further emission
+ * and notifies the caller so post-tag model hallucinations (e.g. fake `[research result]...`) never reach the UI.
  */
 export class StreamFilter {
   private held = "";
   private inTag: string | null = null;
-  constructor(private emit: (text: string) => void) {}
+  private halted = false;
+  constructor(
+    private emit: (text: string) => void,
+    private onToolClosed?: (tag: string) => void,
+  ) {}
 
   push(delta: string) {
+    if (this.halted) return;
     this.held += delta;
     for (;;) {
+      if (this.halted) {
+        this.held = "";
+        return;
+      }
       if (this.inTag) {
         const close = new RegExp(`</${this.inTag}[^>]*>`, "i").exec(this.held);
         if (!close) return; // swallow until the tag closes
         this.held = this.held.slice(close.index + close[0].length);
+        const closed = this.inTag;
         this.inTag = null;
+        if (this.onToolClosed) {
+          this.halted = true;
+          this.held = "";
+          this.onToolClosed(closed);
+          return;
+        }
         continue;
       }
       const lt = this.held.indexOf("<");
-      if (lt < 0) {
+      const lb = this.held.indexOf("[");
+      const next = lt >= 0 && lb >= 0 ? Math.min(lt, lb) : Math.max(lt, lb);
+      if (next < 0) {
         this.out(this.held);
         this.held = "";
         return;
       }
-      this.out(this.held.slice(0, lt));
-      this.held = this.held.slice(lt);
+      this.out(this.held.slice(0, next));
+      this.held = this.held.slice(next);
+      const ch = this.held[0];
       const rest = this.held.slice(1).toLowerCase();
+
+      if (ch === "[") {
+        // Guard against 9B writing `[research mode="quick">...</research>` or hallucinating `[research result]...`.
+        if (BRACKET_TAG_RE.test(this.held.slice(1))) {
+          this.inTag = "research";
+          continue;
+        }
+        if (this.onToolClosed && FAKE_RESULT_PREFIXES.some((p) => rest.startsWith(p))) {
+          this.halted = true;
+          this.held = "";
+          this.onToolClosed("fabricated");
+          return;
+        }
+        const waitOpen = couldMatchPrefix(rest, BRACKET_OPEN_CANDIDATES)
+          || (this.onToolClosed && couldMatchPrefix(rest, FAKE_RESULT_PREFIXES));
+        const hasPartialAttr = /^research(?:\s+[a-z0-9_="'\-\s]*)$/.test(rest);
+        if ((waitOpen || hasPartialAttr) && this.held.length < 80) return;
+        this.out("[");
+        this.held = this.held.slice(1);
+        continue;
+      }
+
       let decided = false;
       for (const n of NAMES) {
         // stray closing tag: </name ... >
@@ -116,7 +174,7 @@ export class StreamFilter {
   }
 
   flush() {
-    if (!this.inTag && this.held) this.out(this.held);
+    if (!this.halted && !this.inTag && this.held) this.out(this.held);
     this.held = "";
     this.inTag = null;
   }
