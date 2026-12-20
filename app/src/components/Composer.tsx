@@ -56,7 +56,8 @@ export function Composer({ placeholder }: { placeholder: string }) {
         await rec.start();
         setListening(true);
         if (s.mode === "command") dispatch({ t: "cmdPhase", p: "listening" });
-        showHint("Listening… click the mic again to send (CPU STT, 0 MB VRAM)", 0);
+        const dev = rec.deviceLabel ? ` (${rec.deviceLabel.slice(0, 36)})` : "";
+        showHint(`Listening${dev}… click the mic again to send`, 0);
       } catch (e) {
         recRef.current = null;
         showHint(`Mic unavailable: ${e instanceof Error ? e.message : String(e)}`, 4500);

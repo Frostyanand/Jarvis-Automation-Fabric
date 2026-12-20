@@ -184,24 +184,73 @@ export class MicRecorder {
   private gain: GainNode | null = null;
   private chunks: Float32Array[] = [];
   private sampleRate = 48000;
+  public deviceLabel = "";
+
+  private async openMicStream(): Promise<MediaStream> {
+    const md = navigator.mediaDevices;
+    const attempts: MediaStreamConstraints[] = [
+      { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } },
+      { audio: true },
+    ];
+    let lastErr: unknown = null;
+    for (const c of attempts) {
+      try {
+        return await md.getUserMedia(c);
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    // Windows default (e.g. sleeping Bluetooth HFP headset) often throws NotReadableError;
+    // try every enumerated audioinput device preferring built-in array/laptop mics first.
+    if (md.enumerateDevices) {
+      const devs = (await md.enumerateDevices().catch(() => []))
+        .filter((d) => d.kind === "audioinput" && d.deviceId && d.deviceId !== "default" && d.deviceId !== "communications");
+      const score = (label: string) => {
+        const low = label.toLowerCase();
+        if (/array|internal|realtek|smart sound/.test(low)) return 0;
+        if (/hands-free|headset|bluetooth/.test(low)) return 2;
+        return 1;
+      };
+      devs.sort((a, b) => score(a.label) - score(b.label));
+      for (const d of devs) {
+        try {
+          return await md.getUserMedia({ audio: { deviceId: { exact: d.deviceId } } });
+        } catch (e) {
+          lastErr = e;
+        }
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error(String(lastErr ?? "Could not open any microphone"));
+  }
 
   async start(): Promise<void> {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error("Microphone capture is unavailable in this environment.");
     }
     this.chunks = [];
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
+    this.deviceLabel = "";
+    this.stream = await this.openMicStream();
+    this.deviceLabel = this.stream.getAudioTracks()[0]?.label ?? "";
     this.ctx = new AudioContext();
     this.sampleRate = this.ctx.sampleRate;
     this.src = this.ctx.createMediaStreamSource(this.stream);
-    this.proc = this.ctx.createScriptProcessor(4096, 1, 1);
+    const inCh = Math.max(1, Math.min(2, this.src.channelCount || 1));
+    this.proc = this.ctx.createScriptProcessor(4096, inCh, 1);
     this.gain = this.ctx.createGain();
     this.gain.gain.value = 0;
     this.proc.onaudioprocess = (e) => {
-      const ch = e.inputBuffer.getChannelData(0);
-      this.chunks.push(new Float32Array(ch));
+      const nCh = e.inputBuffer.numberOfChannels;
+      if (nCh <= 1) {
+        this.chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+        return;
+      }
+      const len = e.inputBuffer.length;
+      const mono = new Float32Array(len);
+      for (let c = 0; c < nCh; c++) {
+        const data = e.inputBuffer.getChannelData(c);
+        for (let i = 0; i < len; i++) mono[i] += data[i] / nCh;
+      }
+      this.chunks.push(mono);
     };
     this.src.connect(this.proc);
     this.proc.connect(this.gain);
