@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { prefetchMemory } from "../lib/runtime";
 import { useStore } from "../state/store";
 import { MicIcon, SendIcon, StopIcon } from "./icons";
 
@@ -59,7 +60,10 @@ export function Composer({ placeholder }: { placeholder: string }) {
           rows={1}
           value={text}
           placeholder={placeholder}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+            prefetchMemory(s.mode, e.target.value);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();

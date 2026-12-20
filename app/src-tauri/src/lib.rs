@@ -206,13 +206,15 @@ fn dechunk(mut s: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Loopback-only HTTP request with a JSON body (used for research-engine calls through Core's
-/// waking proxy at /modules/<id>/...). Never leaves 127.0.0.1.
-fn request(port: u16, method: &str, path: &str, body: &str, timeout_ms: u64) -> ProbeResult {
+/// Loopback-only HTTP request with a JSON body and optional Bearer auth header. Never leaves 127.0.0.1.
+fn request_auth(port: u16, method: &str, path: &str, body: &str, bearer: Option<&str>, timeout_ms: u64) -> ProbeResult {
     let fail = ProbeResult { ok: false, status: 0, body: None };
     let method = match method.to_ascii_uppercase().as_str() {
         "GET" => "GET",
         "POST" => "POST",
+        "PUT" => "PUT",
+        "PATCH" => "PATCH",
+        "DELETE" => "DELETE",
         _ => return fail,
     };
     let path = if path.starts_with('/') { path.to_string() } else { format!("/{path}") };
@@ -220,8 +222,12 @@ fn request(port: u16, method: &str, path: &str, body: &str, timeout_ms: u64) -> 
     let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(1500)) else { return fail };
     let _ = s.set_read_timeout(Some(Duration::from_millis(timeout_ms.clamp(1_000, 1_800_000))));
     let _ = s.set_write_timeout(Some(Duration::from_secs(10)));
+    let auth_line = bearer
+        .filter(|t| !t.is_empty())
+        .map(|t| format!("Authorization: Bearer {t}\r\n"))
+        .unwrap_or_default();
     let req = format!(
-        "{method} {path} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nAccept: application/json\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "{method} {path} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nAccept: application/json\r\n{auth_line}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
     if s.write_all(req.as_bytes()).is_err() || s.write_all(body.as_bytes()).is_err() {
@@ -236,6 +242,31 @@ fn request(port: u16, method: &str, path: &str, body: &str, timeout_ms: u64) -> 
     let chunked = head.to_ascii_lowercase().contains("transfer-encoding: chunked");
     let bytes = if chunked { dechunk(raw) } else { raw.to_vec() };
     ProbeResult { ok: (200..300).contains(&status), status, body: Some(String::from_utf8_lossy(&bytes).into_owned()) }
+}
+
+fn request(port: u16, method: &str, path: &str, body: &str, timeout_ms: u64) -> ProbeResult {
+    request_auth(port, method, path, body, None, timeout_ms)
+}
+
+/// Authenticated loopback call to Memory Fabric (`127.0.0.1:11442`).
+/// Tokens are read inside Rust and NEVER exposed to the webview JS. Only `master` and `buddy` clients are allowed.
+#[tauri::command]
+async fn mem_request(client: String, method: String, path: String, body: Option<String>, timeout_ms: Option<u64>) -> ProbeResult {
+    let fail = ProbeResult { ok: false, status: 0, body: None };
+    if client != "master" && client != "buddy" {
+        return ProbeResult { ok: false, status: 403, body: Some("{\"error\":{\"code\":\"forbidden\",\"message\":\"invalid mem client\"}}".into()) };
+    }
+    let Some(root) = jarvis_root() else { return fail };
+    let token_path = root.join("workspaces").join("memory-fabric").join("clients").join(format!("{client}.token"));
+    let Ok(tok) = std::fs::read_to_string(token_path) else {
+        return ProbeResult { ok: false, status: 401, body: Some("{\"error\":{\"code\":\"no_token\",\"message\":\"memory client token missing\"}}".into()) };
+    };
+    let tok = tok.trim().to_string();
+    let body = body.unwrap_or_default();
+    let t = timeout_ms.unwrap_or(10_000);
+    tauri::async_runtime::spawn_blocking(move || request_auth(11442, &method, &path, &body, Some(&tok), t))
+        .await
+        .unwrap_or(fail)
 }
 
 #[tauri::command]
@@ -387,6 +418,7 @@ pub fn run() {
             start_fabric,
             probe_local,
             local_request,
+            mem_request,
             runtime_ensure,
             runtime_active,
             runtime_config,

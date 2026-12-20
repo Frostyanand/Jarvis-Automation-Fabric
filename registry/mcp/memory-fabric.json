@@ -1,0 +1,754 @@
+{
+ "module": "memory-fabric",
+ "generated_by": "app/scripts/registry-snapshot.mjs (tools/list of the module's own MCP server)",
+ "tools": [
+  {
+   "name": "mem_open_stream",
+   "description": "Open a memory stream for a session/job/run. Call once at the start of work. namespace is topic-based\n        (dev/<project>, ops/<routine>, agent/<module>); kind is coding_session|cli_job|routine_run|browser_task|\n        chat|voice|master|meeting|generic. Returns {stream_id}. Idempotent on external_ref.",
+   "inputSchema": {
+    "properties": {
+     "namespace": {
+      "title": "Namespace",
+      "type": "string"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "task_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Task Id"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Title"
+     },
+     "external_ref": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "External Ref"
+     }
+    },
+    "required": [
+     "namespace",
+     "kind"
+    ],
+    "title": "mem_open_streamArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "mem_log_event",
+   "description": "Log one event (user/assistant message, tool_call, tool_result, status) to a stream. For tool events set\n        meta.tool_name, meta.args, meta.exit_code, meta.paths so files/commands/errors are tracked exactly.",
+   "inputSchema": {
+    "properties": {
+     "stream_id": {
+      "title": "Stream Id",
+      "type": "string"
+     },
+     "role": {
+      "title": "Role",
+      "type": "string"
+     },
+     "content": {
+      "title": "Content",
+      "type": "string"
+     },
+     "kind": {
+      "default": "message",
+      "title": "Kind",
+      "type": "string"
+     },
+     "meta": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Meta"
+     },
+     "idem_key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Idem Key"
+     }
+    },
+    "required": [
+     "stream_id",
+     "role",
+     "content"
+    ],
+    "title": "mem_log_eventArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "mem_close_stream",
+   "description": "Close a stream (closed|abandoned) when the session/job ends.",
+   "inputSchema": {
+    "properties": {
+     "stream_id": {
+      "title": "Stream Id",
+      "type": "string"
+     },
+     "status": {
+      "default": "closed",
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "stream_id"
+    ],
+    "title": "mem_close_streamArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "mem_get_context",
+   "description": "Call at session start and after any context reset/compaction to recover task state, plan, open errors and\n        files touched. intent: resume_task (needs task_id) | routine_start (needs routine_id) | master_brief.",
+   "inputSchema": {
+    "properties": {
+     "intent": {
+      "title": "Intent",
+      "type": "string"
+     },
+     "task_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Task Id"
+     },
+     "routine_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Routine Id"
+     },
+     "budget": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Budget"
+     }
+    },
+    "required": [
+     "intent"
+    ],
+    "title": "mem_get_contextArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "mem_recall",
+   "description": "Ask memory a question (\"what did we decide about X?\", \"why did we pick Y?\", \"what failed last time?\").\n        Returns a compact packet of relevant memories (decisions, failures, procedures, facts) with ids you can pass\n        to mem_expand. An empty packet means nothing relevant is stored: do not guess. Set historical=true to also\n        see superseded values (\"what did we use before?\").",
+   "inputSchema": {
+    "properties": {
+     "query": {
+      "title": "Query",
+      "type": "string"
+     },
+     "budget": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Budget"
+     },
+     "include_cold": {
+      "default": false,
+      "title": "Include Cold",
+      "type": "boolean"
+     },
+     "types": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Types"
+     },
+     "historical": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Historical"
+     }
+    },
+    "required": [
+     "query"
+    ],
+    "title": "mem_recallArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "mem_remember",
+   "description": "Store a fact/decision/preference explicitly. subtype: decision|constraint|preference|user_priority|\n        system_fact|world_fact|user_fact|lesson|procedure|goal|commitment|... text must stand alone (8-400 chars).\n        Set origin=\"user\" ONLY when the user themselves asked you to remember it (it is then stored as S0).",
+   "inputSchema": {
+    "properties": {
+     "namespace": {
+      "title": "Namespace",
+      "type": "string"
+     },
+     "subtype": {
+      "title": "Subtype",
+      "type": "string"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "verbatim": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Verbatim"
+     },
+     "importance": {
+      "default": 0.8,
+      "title": "Importance",
+      "type": "number"
+     },
+     "tags": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Tags"
+     },
+     "origin": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Origin"
+     }
+    },
+    "required": [
+     "namespace",
+     "subtype",
+     "text"
+    ],
+    "title": "mem_rememberArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "mem_correct",
+   "description": "Correct a stored memory: the old statement is superseded and its wrong value can never be re-learned.",
+   "inputSchema": {
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "new_text": {
+      "title": "New Text",
+      "type": "string"
+     },
+     "reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Reason"
+     }
+    },
+    "required": [
+     "id",
+     "new_text"
+    ],
+    "title": "mem_correctArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "mem_feedback",
+   "description": "Report which recalled memory ids you actually used (improves ranking over time).",
+   "inputSchema": {
+    "properties": {
+     "used": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Used"
+     },
+     "mentioned": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Mentioned"
+     },
+     "intent": {
+      "default": "recall",
+      "title": "Intent",
+      "type": "string"
+     }
+    },
+    "title": "mem_feedbackArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "mem_buddy_turn_context",
+   "description": "Companion only. Memory for the next buddy reply: the user card, at most ONE memory the buddy may bring up, memories to use\n        silently (tone only), open threads and guidance. Honour the usage labels: never recite SILENT items.",
+   "inputSchema": {
+    "properties": {
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "session_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Session Id"
+     },
+     "budget": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Budget"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "title": "mem_buddy_turn_contextArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "mem_buddy_prefetch",
+   "description": "Companion only. Warm the memory lookup while the user is still talking (speech or typing); the final turn-context call reuses it.",
+   "inputSchema": {
+    "properties": {
+     "partial_text": {
+      "title": "Partial Text",
+      "type": "string"
+     },
+     "session_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Session Id"
+     }
+    },
+    "required": [
+     "partial_text"
+    ],
+    "title": "mem_buddy_prefetchArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "mem_expand",
+   "description": "Expand an id from a packet (m:XXXXXXXX memory item or ev:XXXXXXXX raw event). depth=item (default) |\n        versions (what it replaced / was replaced by) | raw (the original evidence content).",
+   "inputSchema": {
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "depth": {
+      "default": "item",
+      "title": "Depth",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ],
+    "title": "mem_expandArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "mem_task_get",
+   "description": "Get a task's ledger: plan, current step, todos, blockers, open errors, files touched.",
+   "inputSchema": {
+    "properties": {
+     "task_id": {
+      "title": "Task Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "task_id"
+    ],
+    "title": "mem_task_getArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "mem_task_list",
+   "description": "List tasks you can read, optionally by namespace/status.",
+   "inputSchema": {
+    "properties": {
+     "namespace": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Namespace"
+     },
+     "status": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Status"
+     }
+    },
+    "title": "mem_task_listArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "mem_task_update",
+   "description": "Apply task ops: set_task_status, set_current_step, add_plan_step, complete_plan_step, drop_plan_step,\n        add_todo, complete_todo, add_blocker, resolve_blocker, add_next_step, add_user_priority, set_intent.",
+   "inputSchema": {
+    "properties": {
+     "task_id": {
+      "title": "Task Id",
+      "type": "string"
+     },
+     "ops": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Ops",
+      "type": "array"
+     }
+    },
+    "required": [
+     "task_id",
+     "ops"
+    ],
+    "title": "mem_task_updateArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "mem_checkpoint",
+   "description": "Call before long operations or at milestones: snapshots the ledger and returns the resume packet.",
+   "inputSchema": {
+    "properties": {
+     "task_id": {
+      "title": "Task Id",
+      "type": "string"
+     },
+     "stream_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Stream Id"
+     },
+     "note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Note"
+     },
+     "next_step": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Next Step"
+     }
+    },
+    "required": [
+     "task_id"
+    ],
+    "title": "mem_checkpointArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "mem_handoff",
+   "description": "Hand a task to another module: builds a resume packet it can fetch with GET /v1/handoffs/{id}.",
+   "inputSchema": {
+    "properties": {
+     "task_id": {
+      "title": "Task Id",
+      "type": "string"
+     },
+     "to_module": {
+      "title": "To Module",
+      "type": "string"
+     },
+     "note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Note"
+     }
+    },
+    "required": [
+     "task_id",
+     "to_module"
+    ],
+    "title": "mem_handoffArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "mem_routine_start",
+   "description": "Start a routine run: returns {stream_id, packet} with instructions, cursor, carry-over and last run.",
+   "inputSchema": {
+    "properties": {
+     "routine_id": {
+      "title": "Routine Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "routine_id"
+    ],
+    "title": "mem_routine_startArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "mem_routine_finish",
+   "description": "Finish a routine run. cursor (opaque JSON) and carry_over are stored exactly and returned next run.",
+   "inputSchema": {
+    "properties": {
+     "routine_id": {
+      "title": "Routine Id",
+      "type": "string"
+     },
+     "stream_id": {
+      "title": "Stream Id",
+      "type": "string"
+     },
+     "status": {
+      "default": "ok",
+      "title": "Status",
+      "type": "string"
+     },
+     "cursor": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Cursor"
+     },
+     "carry_over": {
+      "anyOf": [
+       {
+        "items": {},
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Carry Over"
+     },
+     "summary": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Summary"
+     }
+    },
+    "required": [
+     "routine_id",
+     "stream_id"
+    ],
+    "title": "mem_routine_finishArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "mem_status",
+   "description": "Memory-fabric health: ok, version, backlog, worker and gear availability.",
+   "inputSchema": {
+    "properties": {},
+    "title": "mem_statusArguments",
+    "type": "object"
+   }
+  }
+ ]
+}

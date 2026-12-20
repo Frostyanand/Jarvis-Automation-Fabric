@@ -53,6 +53,15 @@
    ]
   },
   {
+   "id": "memory",
+   "title": "Long-term memory",
+   "module": "memory-fabric",
+   "summary": "recall past decisions, lessons, tasks, files touched, open errors, handoffs, and explicitly remember or correct facts",
+   "triggers": [
+    "\\b(remember|recall|what did we (decide|pick|use|do)|last time|previously|before|earlier|where was i|task status|open errors?|handoff|forget|correct that|save (this|that) to memory|from memory)\\b"
+   ]
+  },
+  {
    "id": "system",
    "title": "System state",
    "module": "core",

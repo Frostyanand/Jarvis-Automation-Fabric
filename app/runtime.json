@@ -1,6 +1,7 @@
 {
   "_comment": "Which model each mode runs. Paths are relative to the Jarvis root. Jarvis Core owns the Ollama runtime: the app asks Core (/v1/runtime/acquire with models_dir / gguf_path / preload) for a GPU lease and Core starts, imports and loads the model. 'models_dir' can point anywhere (a module's store or app/models).",
   "core_url": "http://127.0.0.1:11440",
+  "memory": { "enabled": true },
   "swap_delay_sec": 5,
   "history_messages": 24,
   "modes": {

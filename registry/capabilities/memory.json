@@ -1,0 +1,115 @@
+{
+ "domain": "memory",
+ "module": "memory-fabric",
+ "capabilities": [
+  {
+   "id": "memory.recall",
+   "tool": "mem_recall",
+   "summary": "Search long-term memory for past decisions, facts, procedures, lessons or superseded history",
+   "permission": "safe",
+   "expose": [
+    "query",
+    "budget",
+    "include_cold",
+    "historical"
+   ],
+   "output": {
+    "max_chars": 2500
+   }
+  },
+  {
+   "id": "memory.context",
+   "tool": "mem_get_context",
+   "summary": "Build a resume packet: task state (resume_task), routine state (routine_start), or master_brief",
+   "permission": "safe",
+   "expose": [
+    "intent",
+    "task_id",
+    "routine_id",
+    "budget"
+   ],
+   "output": {
+    "max_chars": 3000
+   }
+  },
+  {
+   "id": "memory.remember",
+   "tool": "mem_remember",
+   "summary": "Store a standalone fact, decision, preference or constraint in memory (use origin='user' only when the user asked)",
+   "permission": "safe",
+   "expose": [
+    "namespace",
+    "subtype",
+    "text",
+    "verbatim",
+    "importance",
+    "tags",
+    "origin"
+   ],
+   "output": {
+    "max_chars": 600
+   }
+  },
+  {
+   "id": "memory.correct",
+   "tool": "mem_correct",
+   "summary": "Correct an existing memory item (supersedes it and tombstones the old wrong value)",
+   "permission": "safe",
+   "expose": [
+    "id",
+    "new_text",
+    "reason"
+   ],
+   "output": {
+    "max_chars": 600
+   }
+  },
+  {
+   "id": "memory.expand",
+   "tool": "mem_expand",
+   "summary": "Expand an m:XXXXXXXX or ev:XXXXXXXX reference (depth: item, versions, or raw)",
+   "permission": "safe",
+   "expose": [
+    "id",
+    "depth"
+   ],
+   "output": {
+    "max_chars": 2500
+   }
+  },
+  {
+   "id": "memory.task_list",
+   "tool": "mem_task_list",
+   "summary": "List tracked tasks across accessible namespaces (optionally filtered by namespace/status)",
+   "permission": "safe",
+   "expose": [
+    "namespace",
+    "status"
+   ],
+   "output": {
+    "max_chars": 2000
+   }
+  },
+  {
+   "id": "memory.task_get",
+   "tool": "mem_task_get",
+   "summary": "Read a task's deterministic ledger: plan steps, todos, blockers, open errors and files touched",
+   "permission": "safe",
+   "expose": [
+    "task_id"
+   ],
+   "output": {
+    "max_chars": 2500
+   }
+  },
+  {
+   "id": "memory.status",
+   "tool": "mem_status",
+   "summary": "Memory fabric health: backlog, worker status, embedder, vault state and gears",
+   "permission": "safe",
+   "output": {
+    "max_chars": 800
+   }
+  }
+ ]
+}

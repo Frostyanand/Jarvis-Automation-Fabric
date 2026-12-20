@@ -2,6 +2,7 @@ import type { ChatMessage, Mode } from "../state/types";
 import type { AgentBackend, PromptContext } from "./agent";
 import { Brain, StreamFilter, stripCapTags, unwrapMcp, type Backend, type BrainHost, type FileEntry } from "./brain";
 import { isTauri, probe } from "./fabric";
+import { createAppMemory, type AppMemory, type MemTransport } from "./memoryClient";
 import {
   ResearchClient,
   deepStartedPrompt,
@@ -53,6 +54,7 @@ export async function onRuntimeStatus(cb: (s: RuntimeInfo & { mode: Mode }) => v
 }
 
 interface RuntimeConfig {
+  memory?: { enabled?: boolean };
   swap_delay_sec?: number;
   history_messages?: number;
   modes?: Record<string, { label?: string; short?: string }>;
@@ -100,6 +102,30 @@ const tauriTransport: Transport = async (port, method, path, body, timeoutMs) =>
 };
 const research = new ResearchClient(tauriTransport);
 
+/** Authenticated loopback call to Memory Fabric (bearer tokens live only inside Rust). */
+const tauriMemTransport: MemTransport = async (client, method, path, body, timeoutMs) => {
+  const { invoke } = await core();
+  return invoke("mem_request", {
+    client,
+    method,
+    path,
+    body: body === undefined ? null : JSON.stringify(body),
+    timeoutMs: timeoutMs ?? 5_000,
+  });
+};
+
+let appMemory: AppMemory | null = null;
+let prefetchTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Debounced warm-up for Companion mode while the user is typing (0.3 ms cache hit on submit). */
+export function prefetchMemory(mode: Mode, text: string) {
+  if (mode !== "companion" || !isTauri() || text.trim().length < 6) return;
+  if (prefetchTimer) clearTimeout(prefetchTimer);
+  prefetchTimer = setTimeout(() => {
+    void appMemory?.prefetch(mode, text);
+  }, 250);
+}
+
 /**
  * The master's capability layer (registry + protocols + skills), loaded once from <root>/registry and every
  * module's own MCP server. Null when the registry cannot be read: the master then runs with research only.
@@ -122,7 +148,15 @@ export function getBrain(): Promise<Brain | null> {
           }
         },
       };
-      return Brain.fromFiles(files, backend, { workspaces: `${root ?? "."}\\workspaces` });
+      const brain = Brain.fromFiles(files, backend, { workspaces: `${root ?? "."}\\workspaces` });
+      const cfg = await runtimeConfig();
+      if (cfg.memory?.enabled !== false) {
+        appMemory = createAppMemory(tauriMemTransport);
+        brain.setMemory(appMemory);
+      } else {
+        appMemory = null;
+      }
+      return brain;
     } catch {
       return null;
     }
@@ -261,11 +295,15 @@ export const tauriBackend: AgentBackend = {
             .waitJob(jobId, (p) => onEvent({ type: "delegation", delegation: { ...d, status: "running", progress: Math.max(0.02, p) } }))
             .then((st) => {
               if (st.state === "done" && st.result) {
+                const rep = formatReport(st.result);
+                brain?.capture({ kind: "capability", mode: "command", text: rep.slice(0, 4000), capability: "research.deep", ok: true });
                 onEvent({ type: "delegation", delegation: { ...d, status: "done", progress: 1 } });
-                onEvent({ type: "followup", text: formatReport(st.result) });
+                onEvent({ type: "followup", text: rep });
               } else {
+                const errText = st.error ?? st.state;
+                brain?.capture({ kind: "capability", mode: "command", text: errText, capability: "research.deep", ok: false });
                 onEvent({ type: "delegation", delegation: { ...d, status: "error", progress: 1 } });
-                onEvent({ type: "followup", text: `Deep research on "${question}" did not finish: ${st.error ?? st.state}.` });
+                onEvent({ type: "followup", text: `Deep research on "${question}" did not finish: ${errText}.` });
               }
             });
         };
@@ -369,8 +407,10 @@ export const tauriBackend: AgentBackend = {
             try {
               const ans = await research.quick(call.query, recent.map((m) => ({ role: m.role, content: m.text })));
               if (cancelled) return;
+              const qPrompt = quickResultPrompt(call, ans);
+              brain?.capture({ kind: "capability", mode: "command", text: qPrompt.slice(0, 4000), capability: "research.quick", ok: true });
               onEvent({ type: "delegation", delegation: { ...d, status: "done", progress: 1 } });
-              convo.push({ role: "user", content: quickResultPrompt(call, ans) });
+              convo.push({ role: "user", content: qPrompt });
             } catch (err) {
               onEvent({ type: "delegation", delegation: { ...d, status: "error", progress: 1 } });
               convo.push({ role: "user", content: failedPrompt(call, err) });

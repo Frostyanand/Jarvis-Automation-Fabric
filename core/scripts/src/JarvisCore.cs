@@ -1532,7 +1532,94 @@ namespace JarvisCore
             return proc;
         }
 
+        /// <summary>
+        /// Lease a runtime. Extra options for model serving (so modules never run Ollama themselves):
+        ///   gguf_path  raw .gguf to import once into models_dir under `model`
+        ///   preload    load the model into VRAM (keep_alive=-1) after the lease is granted,
+        ///              then report actual VRAM/RAM use; result under "preload"
+        /// </summary>
         public Dictionary<string, object> AcquireRuntime(Dictionary<string, object> body)
+        {
+            var res = AcquireRuntimeCore(body);
+            if (JsonUtil.GetBool(body, "preload", false) && JsonUtil.GetBool(res, "ok", false) &&
+                string.Equals(JsonUtil.GetStr(res, "engine"), "ollama", StringComparison.OrdinalIgnoreCase))
+            {
+                // Runs outside _lock so other modules are not blocked while weights load.
+                res["preload"] = PreloadOllamaModel(res);
+            }
+            return res;
+        }
+
+        private static bool OllamaStoreHasModel(string modelsDir, string tag)
+        {
+            if (string.IsNullOrWhiteSpace(modelsDir) || string.IsNullOrWhiteSpace(tag)) return false;
+            string t = Regex.Replace(tag.Trim(), @"-think$", "", RegexOptions.IgnoreCase);
+            string name = t, ver = "latest";
+            int c = t.LastIndexOf(':');
+            if (c > 0) { name = t.Substring(0, c); ver = t.Substring(c + 1); }
+            foreach (var sub in new[] { Path.Combine("manifests", "registry.ollama.ai", "library"), Path.Combine("manifests-v2", "ollama.com", "library") })
+            {
+                if (File.Exists(Path.Combine(Path.Combine(Path.Combine(modelsDir, sub), name), ver))) return true;
+            }
+            return false;
+        }
+
+        private Dictionary<string, object> PreloadOllamaModel(Dictionary<string, object> res)
+        {
+            string ep = JsonUtil.GetStr(res, "endpoint_url").TrimEnd('/');
+            string model = JsonUtil.GetStr(res, "base_model", JsonUtil.GetStr(res, "model"));
+            int ctx = JsonUtil.GetInt(res, "num_ctx", 0);
+            string leaseId = JsonUtil.GetStr(res, "lease_id");
+            var outp = new Dictionary<string, object>();
+            var sw = Stopwatch.StartNew();
+            string r = TryHttpPost(ep + "/api/generate", JsonUtil.Serialize(new Dictionary<string, object>
+            {
+                { "model", model },
+                { "prompt", "" },
+                { "keep_alive", -1 },
+                { "options", new Dictionary<string, object> { { "num_ctx", ctx } } }
+            }), 300000);
+            sw.Stop();
+            outp["ok"] = r != null;
+            outp["load_sec"] = Math.Round(sw.Elapsed.TotalSeconds, 1);
+            if (r == null) outp["error"] = "Model warm-up failed; see core/logs/worker_" + leaseId + ".log";
+
+            long size = 0, sizeVram = 0;
+            var ps = JsonUtil.ParseObject(TryHttpGet(ep + "/api/ps", 5000) ?? "{}");
+            var models = ps != null && ps.ContainsKey("models") ? ps["models"] as System.Collections.IEnumerable : null;
+            if (models != null)
+            {
+                foreach (var o in models)
+                {
+                    var m = o as Dictionary<string, object>;
+                    if (m == null) continue;
+                    try { size = Convert.ToInt64(m["size"]); sizeVram = Convert.ToInt64(m["size_vram"]); } catch { }
+                    break;
+                }
+            }
+            int sizeMb = (int)(size / (1024 * 1024));
+            int vramMb = (int)(sizeVram / (1024 * 1024));
+            outp["size_mb"] = sizeMb;
+            outp["vram_mb"] = vramMb;
+            outp["gpu_pct"] = sizeMb > 0 ? (int)Math.Round(100.0 * vramMb / sizeMb) : 0;
+            lock (_lock)
+            {
+                foreach (var l in _leases)
+                {
+                    if (l.LeaseId != leaseId) continue;
+                    l.ActualVramMb = vramMb;
+                    if (vramMb > l.PeakVramMb) l.PeakVramMb = vramMb;
+                    l.ActualRamMb = Math.Max(0, sizeMb - vramMb);
+                    l.LastHeartbeatUtc = DateTime.UtcNow;
+                    PersistLeasesLocked();
+                    break;
+                }
+            }
+            Log("Preloaded " + model + " on " + ep + " in " + outp["load_sec"] + "s (vram=" + vramMb + "MB of " + sizeMb + "MB)");
+            return outp;
+        }
+
+        private Dictionary<string, object> AcquireRuntimeCore(Dictionary<string, object> body)
         {
             string module = JsonUtil.GetStr(body, "module", "unknown");
             string engine = JsonUtil.GetStr(body, "engine", "ollama").ToLowerInvariant();
@@ -1578,6 +1665,36 @@ namespace JarvisCore
             bool gpuFound = JsonUtil.GetBool(hw, "nvidia_gpu_found", false);
 
             var resolved = ResolveModelEntry(requestedModel, domain, explicitModelsDir);
+
+            // A raw .gguf for an external store: import it into models_dir on first use.
+            string ggufPath = JsonUtil.GetStr(body, "gguf_path", "");
+            if (engine == "ollama" && !string.IsNullOrWhiteSpace(ggufPath) && !string.IsNullOrWhiteSpace(explicitModelsDir))
+            {
+                explicitModelsDir = Path.GetFullPath(explicitModelsDir);
+                Directory.CreateDirectory(explicitModelsDir);
+                if (!OllamaStoreHasModel(explicitModelsDir, requestedModel))
+                {
+                    ggufPath = Path.GetFullPath(ggufPath);
+                    if (!File.Exists(ggufPath)) throw new FileNotFoundException("GGUF not found: " + ggufPath);
+                    long gBytes = new FileInfo(ggufPath).Length;
+                    string baseTag = Regex.Replace(requestedModel.Trim(), @"-think$", "", RegexOptions.IgnoreCase);
+                    resolved = new Dictionary<string, object>
+                    {
+                        { "id", (string.IsNullOrWhiteSpace(domain) ? "custom" : domain) + "/" + baseTag },
+                        { "tag", baseTag },
+                        { "domain", string.IsNullOrWhiteSpace(domain) ? "custom" : domain },
+                        { "format", "gguf" },
+                        { "engine_hint", "ollama" },
+                        { "ollama_models_dir", explicitModelsDir },
+                        { "path", ggufPath },
+                        { "size_bytes", gBytes },
+                        { "size_gb", Math.Round(gBytes / 1073741824.0, 2) },
+                        { "vram_est_mb", 5500 }
+                    };
+                    Log("Will import GGUF " + ggufPath + " as " + baseTag + " into " + explicitModelsDir);
+                }
+            }
+
             if (engine != "gpu-slot" && engine != "managed-worker" && resolved == null)
             {
                 // Rescan once in case new models were dropped into models/
@@ -2291,12 +2408,13 @@ namespace JarvisCore
                             Arguments = "create \"" + baseModel + "\" -f \"" + modelfilePath + "\"",
                             UseShellExecute = false,
                             CreateNoWindow = true,
-                            RedirectStandardOutput = true,
-                            RedirectStandardError = true
+                            // Not redirected: unread progress output could fill the pipe and hang the import.
+                            RedirectStandardOutput = false,
+                            RedirectStandardError = false
                         };
                         cpsi.EnvironmentVariables["OLLAMA_HOST"] = "127.0.0.1:" + port;
                         cpsi.EnvironmentVariables["OLLAMA_MODELS"] = modelsDir;
-                        using (var cp = Process.Start(cpsi)) { cp.WaitForExit(120000); }
+                        using (var cp = Process.Start(cpsi)) { cp.WaitForExit(900000); }
                         try { File.Delete(modelfilePath); } catch { }
                     }
                 }
@@ -3656,7 +3774,10 @@ namespace JarvisCore
                 }
                 else if (method == "GET" && path == "/v1/services")
                 {
-                    resultObj = GetServices(true);
+                    bool liveProbe = true;
+                    if (req.QueryString != null && req.QueryString["probe"] == "0")
+                        liveProbe = false;
+                    resultObj = GetServices(liveProbe);
                 }
                 else if (method == "GET" && path == "/v1/events")
                 {
