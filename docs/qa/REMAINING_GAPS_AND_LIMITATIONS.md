@@ -23,10 +23,9 @@
 
 ## 2. Live Buddy Vault Setup Status
 
-- [ ] **Initialize live `workspaces/memory-fabric/vault.db`**
-  - Status: `not_initialised` (`vault.db` does **not** exist yet).
-  - What is needed: Owner's chosen recovery passphrase (minimum 8 characters) — creates DPAPI-protected `keys/vault.key.dpapi` + offline `keys/recovery-kit.txt` (scrypt + AES-256-GCM) and unlocks `vault.db`.
-  - After init: back up `keys/recovery-kit.txt` somewhere offline outside the workspace, and confirm `GET http://127.0.0.1:11442/health` reports `"vault": "unlocked"`.
+- [x] **Initialize live `workspaces/memory-fabric/vault.db`**
+  - Status: **`unlocked`** (initialized `2026-12-20`; `vault.db` 548,864 bytes, `keys/vault.key.dpapi`, and `keys/recovery-kit.txt` all verified on disk; `GET http://127.0.0.1:11442/health` reports `"vault": "unlocked"`).
+  - Reminder: back up `workspaces/memory-fabric/keys/recovery-kit.txt` somewhere offline outside the workspace!
 
 ---
 
