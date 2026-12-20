@@ -1,10 +1,17 @@
+import { stopPlayback } from "../lib/audio";
 import { useStore } from "../state/store";
-import { GearIcon, HeartIcon, HexIcon, MoonIcon, SunIcon } from "./icons";
+import { GearIcon, HeartIcon, HexIcon, MoonIcon, SunIcon, VolumeOffIcon, VolumeOnIcon } from "./icons";
 import { ModelPill } from "./ModelPill";
 
 export function Header() {
   const { s, dispatch } = useStore();
   const cmd = s.mode === "command";
+  const voice = s.settings.voiceReplies;
+  const toggleVoice = () => {
+    const next = !voice;
+    if (!next) stopPlayback();
+    dispatch({ t: "settings", patch: { voiceReplies: next } });
+  };
   return (
     <header className="hdr" data-tauri-drag-region>
       <div className="hdr-brand" data-tauri-drag-region>
@@ -27,6 +34,15 @@ export function Header() {
 
       <div className="hdr-actions">
         <ModelPill />
+        <button
+          className={"icon-btn" + (voice ? " on" : "")}
+          title={voice ? "Voice replies on (CPU, 0 MB VRAM)" : "Voice replies off (click to speak replies aloud)"}
+          aria-label={voice ? "Disable voice replies" : "Enable voice replies"}
+          aria-pressed={voice}
+          onClick={toggleVoice}
+        >
+          {voice ? <VolumeOnIcon /> : <VolumeOffIcon />}
+        </button>
         <button
           className="icon-btn"
           title={s.theme === "dark" ? "Light mode" : "Dark mode"}

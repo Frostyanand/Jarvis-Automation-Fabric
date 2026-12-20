@@ -97,6 +97,7 @@ export function SettingsPanel() {
           </Section>
 
           <Section title="General">
+            <Toggle label="Speak replies aloud (CPU)" hint="Uses Kokoro INT8 on CPU (0 MB VRAM), so Jarvis stays loaded on GPU." value={st.voiceReplies} onChange={(voiceReplies) => set({ voiceReplies })} />
             <Toggle label="Reduce motion" hint="Keeps reactions, stops ambient loops. Lightest on resources." value={st.reducedMotion} onChange={(reducedMotion) => set({ reducedMotion })} />
             <Toggle label="Start the fabric when Jarvis opens" hint="Runs Core, memory and essential modules on launch." value={st.autoStartFabric} onChange={(autoStartFabric) => set({ autoStartFabric })} />
             <Field label="Core URL">

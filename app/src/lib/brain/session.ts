@@ -15,6 +15,8 @@ export interface BrainHost {
   followup(text: string): void;
   /** Visible text from the app itself (approval questions, cancellations). */
   say(text: string): void;
+  /** Play a generated local audio clip (e.g. from `audio.speak`). */
+  onAudio?(audioPath: string): void;
 }
 
 export type StepResult = { kind: "none" } | { kind: "feed"; feed: string } | { kind: "stop" };
@@ -206,6 +208,10 @@ export class Brain {
       return { kind: "feed", feed: this.startedFeed(cap, jobId ? `Job id: ${String(jobId)}.` : "") };
     }
     host.delegation({ ...d, status: "done", progress: 1 });
+    if (cap.id === "audio.speak" && o.data && typeof o.data === "object" && "audio_path" in o.data) {
+      const p = String((o.data as { audio_path?: unknown }).audio_path ?? "");
+      if (p) host.onAudio?.(p);
+    }
     void this.memory.capture({ kind: "capability", mode: "command", text: o.text, capability: cap.id, ok: true }).catch(() => {});
     return {
       kind: "feed",

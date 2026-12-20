@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { MicRecorder, stopPlayback, transcribeAudio } from "../lib/audio";
 import { prefetchMemory } from "../lib/runtime";
 import { useStore } from "../state/store";
 import { MicIcon, SendIcon, StopIcon } from "./icons";
@@ -7,10 +8,21 @@ export function Composer({ placeholder }: { placeholder: string }) {
   const { s, send, stop, dispatch } = useStore();
   const [text, setText] = useState("");
   const [listening, setListening] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const [hint, setHint] = useState("");
   const ta = useRef<HTMLTextAreaElement>(null);
+  const recRef = useRef<MicRecorder | null>(null);
+  const hintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const busy = s.busy[s.mode];
   const queued = s.queued[s.mode];
+
+  const showHint = (msg: string, ms = 3500) => {
+    if (hintTimer.current) clearTimeout(hintTimer.current);
+    setHint(msg);
+    if (msg && ms > 0) {
+      hintTimer.current = setTimeout(() => setHint(""), ms);
+    }
+  };
 
   useEffect(() => {
     const el = ta.current;
@@ -23,23 +35,57 @@ export function Composer({ placeholder }: { placeholder: string }) {
     ta.current?.focus();
   }, [s.mode]);
 
+  useEffect(() => () => {
+    recRef.current?.cancel();
+    if (hintTimer.current) clearTimeout(hintTimer.current);
+  }, []);
+
   const submit = () => {
     if (!text.trim()) return;
     send(text);
     setText("");
   };
 
-  // Mic is a placeholder until audio-engine is wired.
-  const toggleMic = () => {
-    const next = !listening;
-    setListening(next);
-    if (s.mode === "command") dispatch({ t: "cmdPhase", p: next ? "listening" : "idle" });
-    setHint(next ? "Voice input isn't connected yet — audio-engine hookup coming soon." : "");
-    if (next) setTimeout(() => {
-      setListening(false);
-      setHint("");
-      if (s.mode === "command") dispatch({ t: "cmdPhase", p: "idle" });
-    }, 4000);
+  const toggleMic = async () => {
+    if (transcribing) return;
+    if (!listening) {
+      stopPlayback();
+      const rec = new MicRecorder();
+      recRef.current = rec;
+      try {
+        await rec.start();
+        setListening(true);
+        if (s.mode === "command") dispatch({ t: "cmdPhase", p: "listening" });
+        showHint("Listening… click the mic again to send (CPU STT, 0 MB VRAM)", 0);
+      } catch (e) {
+        recRef.current = null;
+        showHint(`Mic unavailable: ${e instanceof Error ? e.message : String(e)}`, 4500);
+      }
+      return;
+    }
+
+    setListening(false);
+    setTranscribing(true);
+    if (s.mode === "command") dispatch({ t: "cmdPhase", p: "thinking" });
+    showHint("Transcribing on CPU…", 0);
+    try {
+      const wav = await recRef.current!.stop();
+      recRef.current = null;
+      const transcript = await transcribeAudio(wav);
+      if (transcript) {
+        showHint("", 0);
+        send(transcript, { speak: true });
+      } else {
+        if (s.mode === "command" && !busy) dispatch({ t: "cmdPhase", p: "idle" });
+        showHint("Didn't catch any speech — try again.", 3000);
+      }
+    } catch (e) {
+      recRef.current = null;
+      if (s.mode === "command" && !busy) dispatch({ t: "cmdPhase", p: "idle" });
+      showHint(`Voice transcription failed: ${e instanceof Error ? e.message : String(e)}`, 4500);
+    } finally {
+      setTranscribing(false);
+    }
   };
 
   return (

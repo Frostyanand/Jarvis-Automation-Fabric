@@ -50,6 +50,7 @@ export interface Settings {
   timeOfDay: TimeOfDay;
   weather: Weather;
   liveTyping: boolean; // show reply text while she types (vs. on send)
+  voiceReplies: boolean; // speak replies aloud using CPU Kokoro (0 MB VRAM)
   commandAccent: CommandAccent;
   particleDensity: Density;
   reducedMotion: boolean;
@@ -65,6 +66,7 @@ export const DEFAULT_SETTINGS: Settings = {
   timeOfDay: "auto",
   weather: "clear",
   liveTyping: false,
+  voiceReplies: false,
   commandAccent: "cyan",
   particleDensity: "medium",
   reducedMotion: false,

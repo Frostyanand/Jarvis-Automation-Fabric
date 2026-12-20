@@ -66,8 +66,11 @@ export function CoreVisual({ phase, accent, density, pulse, reducedMotion, light
     const ro = new ResizeObserver(resize);
     ro.observe(canvas);
 
+    const isPaused = () =>
+      document.hidden || !document.hasFocus() || document.documentElement.dataset.paused === "1";
+
     let raf = 0;
-    let last = 0;
+    let last = performance.now();
     let t = 0;
     let rotY = 0;
     let rotX = 0.35;
@@ -75,14 +78,12 @@ export function CoreVisual({ phase, accent, density, pulse, reducedMotion, light
     let amp = 0.02;
     let mix = 0; // 0 = accent a, 1 = accent b
 
-    const frame = (now: number) => {
-      raf = requestAnimationFrame(frame);
-      if (document.hidden) return;
+    const draw = (now: number, force = false) => {
       const L = live.current;
       const idle = L.phase === "idle";
       const minDt = idle ? 1000 / 30 : 1000 / 60;
-      if (now - last < minDt) return;
-      const dt = Math.min(0.05, (now - last) / 1000);
+      if (!force && now - last < minDt) return;
+      const dt = force ? 0 : Math.min(0.05, Math.max(0, (now - last) / 1000));
       last = now;
       const rm = L.reducedMotion ? 0.25 : 1;
       t += dt * rm;
@@ -180,9 +181,44 @@ export function CoreVisual({ phase, accent, density, pulse, reducedMotion, light
         }
       }
     };
-    raf = requestAnimationFrame(frame);
+
+    const stopLoop = () => {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
+    const frame = (now: number) => {
+      if (isPaused()) {
+        raf = 0;
+        return;
+      }
+      draw(now, false);
+      raf = requestAnimationFrame(frame);
+    };
+    const syncLoop = () => {
+      if (isPaused()) stopLoop();
+      else if (!raf) {
+        last = performance.now();
+        raf = requestAnimationFrame(frame);
+      }
+    };
+
+    // Draw one initial frame even if mounted unfocused, then only tick while active.
+    draw(performance.now(), true);
+    syncLoop();
+    const mo = new MutationObserver(syncLoop);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-paused"] });
+    window.addEventListener("focus", syncLoop);
+    window.addEventListener("blur", syncLoop);
+    document.addEventListener("visibilitychange", syncLoop);
+
     return () => {
-      cancelAnimationFrame(raf);
+      stopLoop();
+      mo.disconnect();
+      window.removeEventListener("focus", syncLoop);
+      window.removeEventListener("blur", syncLoop);
+      document.removeEventListener("visibilitychange", syncLoop);
       ro.disconnect();
     };
   }, [density]);

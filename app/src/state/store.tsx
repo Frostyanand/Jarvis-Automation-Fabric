@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef } from "react";
 import { mockBackend, type AgentBackend } from "../lib/agent";
+import { speakText, spokeFromToolRecently, stopPlayback } from "../lib/audio";
 import { isTauri } from "../lib/fabric";
 import { ensureMode, onRuntimeStatus, runtimeConfig, tauriBackend, type RuntimeInfo } from "../lib/runtime";
 import {
@@ -145,7 +146,7 @@ function reducer(s: State, a: Action): State {
 interface Ctx {
   s: State;
   dispatch: React.Dispatch<Action>;
-  send: (text: string) => void;
+  send: (text: string, opts?: { speak?: boolean }) => void;
   stop: () => void;
 }
 
@@ -158,6 +159,7 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
   const stateRef = useRef(s);
   stateRef.current = s;
   const cancelRef = useRef<Record<Mode, (() => void) | null>>({ command: null, companion: null });
+  const speakQueueRef = useRef<Record<Mode, boolean>>({ command: false, companion: false });
 
   // Persist the durable parts.
   useEffect(() => {
@@ -232,10 +234,11 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
   }, [s.mode, s.booted]);
 
   const startTurn = useCallback(
-    (mode: Mode, rawText: string) => {
+    (mode: Mode, rawText: string, speak = false) => {
       const clean = rawText.trim();
       if (!clean || stateRef.current.busy[mode]) return;
       stateRef.current.busy[mode] = true;
+      const shouldSpeak = () => (speak || stateRef.current.settings.voiceReplies) && !spokeFromToolRecently();
       const user: ChatMessage = { id: uid(), role: "user", text: clean, at: Date.now() };
       dispatch({ t: "push", mode, msg: user });
       dispatch({ t: "busy", mode, v: true });
@@ -279,6 +282,9 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
             dispatch({ t: "cmdPhase", p: "idle" });
             dispatch({ t: "busy", mode, v: false });
             cancelRef.current.command = null;
+            if (e.type === "done" && shouldSpeak() && buf.trim()) {
+              void speakText(buf, "command").catch(() => {});
+            }
           }
         }, ctx);
         cancelRef.current.command = () => {
@@ -346,6 +352,9 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
         else dispatch({ t: "push", mode, msg: { id: replyId, role: "assistant", text: buf, at: Date.now() } });
         dispatch({ t: "busy", mode, v: false });
         cancelRef.current.companion = null;
+        if (shouldSpeak() && buf.trim()) {
+          void speakText(buf, "companion").catch(() => {});
+        }
         await sleep(1400);
         if (stateRef.current.companionPhase === "sent") {
           dispatch({ t: "idle", a: randomActivity() });
@@ -366,16 +375,17 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
   );
 
   const send = useCallback(
-    (text: string) => {
+    (text: string, opts?: { speak?: boolean }) => {
       const mode = stateRef.current.mode;
       const clean = text.trim();
       if (!clean) return;
       if (stateRef.current.busy[mode]) {
         const prev = stateRef.current.queued[mode];
+        if (opts?.speak) speakQueueRef.current[mode] = true;
         dispatch({ t: "queue", mode, text: prev ? `${prev}\n${clean}` : clean });
         return;
       }
-      startTurn(mode, clean);
+      startTurn(mode, clean, !!opts?.speak);
     },
     [startTurn],
   );
@@ -385,14 +395,18 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
     for (const m of ["command", "companion"] as const) {
       const nextText = s.queued[m];
       if (!s.busy[m] && nextText) {
+        const sp = speakQueueRef.current[m];
+        speakQueueRef.current[m] = false;
         dispatch({ t: "queue", mode: m, text: null });
-        startTurn(m, nextText);
+        startTurn(m, nextText, sp);
       }
     }
   }, [s.busy.command, s.busy.companion, s.queued.command, s.queued.companion, startTurn]);
 
   const stop = useCallback(() => {
     const mode = stateRef.current.mode;
+    speakQueueRef.current[mode] = false;
+    stopPlayback();
     dispatch({ t: "queue", mode, text: null });
     cancelRef.current[mode]?.();
     cancelRef.current[mode] = null;

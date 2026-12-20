@@ -407,6 +407,59 @@ fn chat_stream(app: tauri::AppHandle, id: String, mode: String, messages: serde_
     Ok(())
 }
 
+/// Write captured mic WAV bytes under `workspaces/audio-engine/cache/mic` for `audio-engine` ASR.
+#[tauri::command]
+fn write_temp_wav(bytes: Vec<u8>) -> Result<String, String> {
+    if bytes.is_empty() || bytes.len() > 16 * 1024 * 1024 {
+        return Err("audio clip empty or exceeds 16 MB".into());
+    }
+    let root = root_or_err()?;
+    let dir = root.join("workspaces").join("audio-engine").join("cache").join("mic");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // Best-effort cleanup of mic temp files older than 1 hour.
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        let now = std::time::SystemTime::now();
+        for ent in entries.flatten() {
+            if let Ok(meta) = ent.metadata() {
+                if let Ok(age) = meta.modified().and_then(|m| now.duration_since(m).map_err(|_| std::io::Error::other("clock"))) {
+                    if age.as_secs() > 3600 {
+                        let _ = std::fs::remove_file(ent.path());
+                    }
+                }
+            }
+        }
+    }
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let path = dir.join(format!("mic_{ms}.wav"));
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    Ok(path.display().to_string())
+}
+
+/// Read a generated audio file strictly inside `workspaces/audio-engine` for in-app playback.
+#[tauri::command]
+fn read_audio_wav(path: String) -> Result<Vec<u8>, String> {
+    let root = root_or_err()?;
+    let allowed = root
+        .join("workspaces")
+        .join("audio-engine")
+        .canonicalize()
+        .map_err(|e| format!("audio workspace missing: {e}"))?;
+    let target = Path::new(path.trim())
+        .canonicalize()
+        .map_err(|e| format!("audio file unreadable: {e}"))?;
+    if !target.starts_with(&allowed) {
+        return Err("refusing to read audio outside workspaces/audio-engine".into());
+    }
+    let meta = std::fs::metadata(&target).map_err(|e| e.to_string())?;
+    if meta.len() > 32 * 1024 * 1024 {
+        return Err("audio file exceeds 32 MB playback limit".into());
+    }
+    std::fs::read(&target).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn chat_cancel(id: String) {
     runtime::cancel(&id);
@@ -429,6 +482,8 @@ pub fn run() {
             get_prompt,
             chat_stream,
             chat_cancel,
+            write_temp_wav,
+            read_audio_wav,
             mcp_rpc,
             mcp_stop,
             mcp_running,
