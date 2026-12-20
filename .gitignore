@@ -32,3 +32,16 @@ Thumbs.db
 .claude/
 _staged_audio_models/
 app/tsconfig.tsbuildinfo
+*.tsbuildinfo
+
+# Python / linter / test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.cache/
+.tmp/
+*.egg-info/
+coverage/
+.coverage

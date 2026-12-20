@@ -134,6 +134,17 @@ if (Test-Path $memSetup) {
     if ($LASTEXITCODE -ne 0) { throw "Memory Fabric setup failed." }
 }
 
+# 5f. Run Research Engine Module setup (Python venv, Patchright Chromium, CPU ranking models)
+Write-Host "`n[5f/6] Running Research Engine Module setup..." -ForegroundColor Yellow
+$resSetup = Join-Path $ModulesDir "research-engine\scripts\setup.ps1"
+if (Test-Path $resSetup) {
+    $resArgs = @{}
+    if ($CheckOnly) { $resArgs["SkipBrowser"] = $true }
+    if ($SkipModelDownload -or $CheckOnly) { $resArgs["SkipModels"] = $true }
+    & $resSetup @resArgs
+    if ($LASTEXITCODE -ne 0) { throw "Research Engine setup failed." }
+}
+
 # 6. Run Resonance Audio Engine internal setup (probes hardware via Core, installs .venv-speech + models)
 Write-Host "`n[6/6] Running Audio Engine setup..." -ForegroundColor Yellow
 $audioDir = Join-Path $ModulesDir "audio-engine"
