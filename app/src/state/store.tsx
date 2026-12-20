@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef } from "react";
 import { mockBackend, type AgentBackend } from "../lib/agent";
-import { saveTempWav, speakText, spokeFromToolRecently, stopPlayback, transcribePath } from "../lib/audio";
+import { saveTempWav, speakText, stopPlayback, transcribePath } from "../lib/audio";
 import { isTauri } from "../lib/fabric";
 import { ensureMode, onRuntimeStatus, runtimeConfig, tauriBackend, type RuntimeInfo } from "../lib/runtime";
 import {
@@ -258,7 +258,7 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
       const clean = rawText.trim();
       if (!clean || stateRef.current.busy[mode]) return;
       stateRef.current.busy[mode] = true;
-      const shouldSpeak = () => (speak || stateRef.current.settings.voiceReplies) && !spokeFromToolRecently();
+      const shouldSpeak = (toolSpoke: boolean) => !toolSpoke && (speak || stateRef.current.settings.voiceReplies);
       let history: ChatMessage[];
       if (existingUserId) {
         history = stateRef.current.messages[mode].map((m) => (m.id === existingUserId ? { ...m, text: clean } : m));
@@ -274,6 +274,7 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
         dispatch({ t: "cmdPhase", p: "thinking" });
         dispatch({ t: "push", mode, msg: { id: replyId, role: "assistant", text: "", at: Date.now(), pending: true } });
         let buf = "";
+        let toolSpoke = false;
         let actingTimer: ReturnType<typeof setTimeout> | null = null;
         const ctx = { companionName: stateRef.current.settings.companionName, activity: stateRef.current.idleActivity };
         let reasoning = "";
@@ -282,6 +283,14 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
             reasoning += e.text;
             dispatch({ t: "patchMsg", mode, id: replyId, patch: { reasoning } });
             if (stateRef.current.commandPhase !== "thinking") dispatch({ t: "cmdPhase", p: "thinking" });
+          } else if (e.type === "audio") {
+            toolSpoke = true;
+            dispatch({
+              t: "patchMsg",
+              mode,
+              id: replyId,
+              patch: { audio: { path: e.audioPath, durationSec: e.durationSec ?? 0, status: "ready" } },
+            });
           } else if (e.type === "stats") {
             dispatch({ t: "runtime", mode, info: e.tokS ? { tok_s: e.tokS } : { ttft_ms: e.ttftMs } });
           } else if (e.type === "delegation") {
@@ -307,19 +316,15 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
             dispatch({ t: "cmdPhase", p: "idle" });
             dispatch({ t: "busy", mode, v: false });
             cancelRef.current.command = null;
-            if (e.type === "done" && shouldSpeak() && buf.trim()) {
-              void speakText(buf, "command")
-                .then((res) => {
-                  if (res?.audioPath) {
-                    dispatch({
-                      t: "patchMsg",
-                      mode,
-                      id: replyId,
-                      patch: { audio: { path: res.audioPath, durationSec: res.durationSec, status: "ready" } },
-                    });
-                  }
-                })
-                .catch(() => {});
+            if (e.type === "done" && shouldSpeak(toolSpoke) && buf.trim()) {
+              void speakText(buf, "command", (res) => {
+                dispatch({
+                  t: "patchMsg",
+                  mode,
+                  id: replyId,
+                  patch: { audio: { path: res.audioPath, durationSec: res.durationSec, status: "ready" } },
+                });
+              }).catch(() => {});
             }
           }
         }, ctx);
@@ -388,19 +393,15 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
         else dispatch({ t: "push", mode, msg: { id: replyId, role: "assistant", text: buf, at: Date.now() } });
         dispatch({ t: "busy", mode, v: false });
         cancelRef.current.companion = null;
-        if (shouldSpeak() && buf.trim()) {
-          void speakText(buf, "companion")
-            .then((res) => {
-              if (res?.audioPath) {
-                dispatch({
-                  t: "patchMsg",
-                  mode,
-                  id: replyId,
-                  patch: { audio: { path: res.audioPath, durationSec: res.durationSec, status: "ready" } },
-                });
-              }
-            })
-            .catch(() => {});
+        if (shouldSpeak(false) && buf.trim()) {
+          void speakText(buf, "companion", (res) => {
+            dispatch({
+              t: "patchMsg",
+              mode,
+              id: replyId,
+              patch: { audio: { path: res.audioPath, durationSec: res.durationSec, status: "ready" } },
+            });
+          }).catch(() => {});
         }
         await sleep(1400);
         if (stateRef.current.companionPhase === "sent") {

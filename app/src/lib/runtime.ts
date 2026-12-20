@@ -1,6 +1,6 @@
 import type { ChatMessage, Mode } from "../state/types";
 import type { AgentBackend, PromptContext } from "./agent";
-import { markToolAudio, playWavPath } from "./audio";
+import { playWavPath } from "./audio";
 import { Brain, StreamFilter, stripCapTags, trimAfterClosedToolTag, unwrapMcp, type Backend, type BrainHost, type FileEntry } from "./brain";
 import { isTauri, probe } from "./fabric";
 import { createAppMemory, type AppMemory, type MemTransport } from "./memoryClient";
@@ -216,7 +216,7 @@ export const tauriBackend: AgentBackend = {
           followup: (text) => onEvent({ type: "followup", text }),
           say: (text) => onEvent({ type: "delta", text }),
           onAudio: (p) => {
-            markToolAudio();
+            onEvent({ type: "audio", audioPath: p });
             void playWavPath(p).catch(() => {});
           },
         };

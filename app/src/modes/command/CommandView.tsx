@@ -74,11 +74,24 @@ export function CommandView() {
 
         <div className="hud-card hud-tl">
           <div className="hud-title">
-            SYSTEM <span className={tel.live ? "live" : "sim"}>{tel.live ? "LIVE" : "SIM"}</span>
+            SYSTEM{" "}
+            <span className={tel.live ? "live" : "sim"}>
+              {tel.live ? "LIVE" : tel.loading ? "LOADING" : "SIM"}
+            </span>
           </div>
-          {tel.cpu >= 0 && <Meter label="CPU" v={tel.cpu} />}
-          <Meter label={`RAM · ${tel.ramTotalGb}G`} v={tel.ram} />
-          <Meter label={`VRAM · ${tel.vramTotalGb}G`} v={tel.vram} />
+          {tel.loading ? (
+            <>
+              <Meter label="CPU" v={-1} />
+              <Meter label="RAM" v={-1} />
+              <Meter label="VRAM" v={-1} />
+            </>
+          ) : (
+            <>
+              {tel.cpu >= 0 && <Meter label="CPU" v={tel.cpu} />}
+              <Meter label={`RAM · ${tel.ramTotalGb}G`} v={tel.ram} />
+              <Meter label={`VRAM · ${tel.vramTotalGb}G`} v={tel.vram} />
+            </>
+          )}
           {s.runtime.command.status === "ready" && (
             <div className="hud-model">
               <span>MODEL</span>
@@ -89,7 +102,7 @@ export function CommandView() {
               </em>
             </div>
           )}
-          <div className="hud-foot" title={tel.why}>{tel.live ? tel.gpu : `Simulated · ${tel.why ?? "connect Core"}`}</div>
+          <div className="hud-foot" title={tel.why}>{tel.live ? tel.gpu : tel.loading ? (tel.why ?? "Connecting to Core…") : `Simulated · ${tel.why ?? "preview"}`}</div>
         </div>
 
         <div className="hud-card hud-tr">
@@ -172,12 +185,13 @@ export function CommandView() {
 }
 
 function Meter({ label, v }: { label: string; v: number }) {
-  const pct = Math.round(Math.max(0, Math.min(1, v)) * 100);
+  const unknown = v < 0;
+  const pct = unknown ? 0 : Math.round(Math.max(0, Math.min(1, v)) * 100);
   return (
     <div className="meter">
       <div className="meter-l">
         <span>{label}</span>
-        <b>{pct}%</b>
+        <b>{unknown ? "…" : `${pct}%`}</b>
       </div>
       <div className="meter-bar">
         <i style={{ width: pct + "%" }} />

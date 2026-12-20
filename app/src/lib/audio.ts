@@ -19,7 +19,7 @@ let playCtx: AudioContext | null = null;
 let activeSrc: AudioBufferSourceNode | null = null;
 let playingPath: string | null = null;
 let playEpoch = 0;
-let lastToolAudioMs = 0;
+let prewarmAtMs = 0;
 const listeners = new Set<(path: string | null) => void>();
 
 function notifyPlaying(path: string | null) {
@@ -36,16 +36,25 @@ export function subscribePlayback(cb: (path: string | null) => void): () => void
   return () => listeners.delete(cb);
 }
 
-/** Track explicit `audio.speak` tool playback so the turn doesn't double-speak afterward. */
-export function markToolAudio(): void {
-  lastToolAudioMs = Date.now();
+/** Pre-warm audio-engine and CPU STT/TTS workers while the user speaks (`0 MB VRAM`). */
+export function prewarmVoice(): void {
+  if (!isTauri()) return;
+  const now = Date.now();
+  if (now - prewarmAtMs < 60_000) return;
+  prewarmAtMs = now;
+  void corePost(
+    "/modules/audio-engine/api/v1/models/studio%2Ffaster-whisper-small/load",
+    { device: "cpu", task_type: "asr" },
+    45_000,
+  ).catch(() => {});
+  void corePost(
+    "/modules/audio-engine/api/v1/models/studio%2Fkokoro-int8-en/load",
+    { device: "cpu", task_type: "tts" },
+    45_000,
+  ).catch(() => {});
 }
 
-export function spokeFromToolRecently(withinMs = 15_000): boolean {
-  return Date.now() - lastToolAudioMs < withinMs;
-}
-
-/** Immediately stop any playing TTS/voice clip and prevent in-flight speech from auto-playing. */
+/** Immediately stop any playing TTS/voice clip and cancel any queued spoken chunks. */
 export function stopPlayback() {
   playEpoch++;
   if (activeSrc) {
@@ -117,42 +126,60 @@ async function decodeWav(ctx: AudioContext, raw: Uint8Array): Promise<AudioBuffe
   return ctx.decodeAudioData(copy);
 }
 
-/** Play any WAV file inside `workspaces/audio-engine` via WebAudio (supports both PCM16 & 32-bit Float WAV). */
-export async function playWavPath(audioPath: string, epoch = ++playEpoch): Promise<void> {
-  if (!isTauri() || !audioPath.trim()) return;
-  const { invoke } = await core();
-  const bytes = (await invoke("read_audio_wav", { path: audioPath })) as number[];
+async function playBuffer(ab: AudioBuffer, labelPath: string, epoch: number): Promise<void> {
   if (epoch !== playEpoch) return;
-  stopPlayback();
-  const myEpoch = ++playEpoch;
-  if (!playCtx || playCtx.state === "closed") {
-    playCtx = new AudioContext();
-  }
-  if (playCtx.state === "suspended") {
-    await playCtx.resume().catch(() => {});
-  }
-  const ab = await decodeWav(playCtx, new Uint8Array(bytes));
-  if (myEpoch !== playEpoch) return;
-  const src = playCtx.createBufferSource();
-  src.buffer = ab;
-  src.connect(playCtx.destination);
-  activeSrc = src;
-  notifyPlaying(audioPath);
-  src.onended = () => {
-    if (activeSrc === src) activeSrc = null;
-    if (playingPath === audioPath) notifyPlaying(null);
+  if (!playCtx || playCtx.state === "closed") playCtx = new AudioContext();
+  if (playCtx.state === "suspended") await playCtx.resume().catch(() => {});
+  if (epoch !== playEpoch) return;
+  if (activeSrc) {
     try {
-      src.disconnect();
+      activeSrc.onended = null;
+      activeSrc.stop();
+      activeSrc.disconnect();
     } catch {
       /* ignore */
     }
-  };
-  src.start();
+    activeSrc = null;
+  }
+  await new Promise<void>((resolve) => {
+    const src = playCtx!.createBufferSource();
+    src.buffer = ab;
+    src.connect(playCtx!.destination);
+    activeSrc = src;
+    notifyPlaying(labelPath);
+    src.onended = () => {
+      if (activeSrc === src) activeSrc = null;
+      if (playingPath === labelPath) notifyPlaying(null);
+      try {
+        src.disconnect();
+      } catch {
+        /* ignore */
+      }
+      resolve();
+    };
+    src.start();
+  });
+}
+
+async function loadDecodedWav(audioPath: string): Promise<AudioBuffer> {
+  const { invoke } = await core();
+  const bytes = (await invoke("read_audio_wav", { path: audioPath })) as number[];
+  if (!playCtx || playCtx.state === "closed") playCtx = new AudioContext();
+  return decodeWav(playCtx, new Uint8Array(bytes));
+}
+
+/** Play any WAV file inside `workspaces/audio-engine` via WebAudio (supports both PCM16 & 32-bit Float WAV). */
+export async function playWavPath(audioPath: string): Promise<void> {
+  if (!isTauri() || !audioPath.trim()) return;
+  stopPlayback();
+  const myEpoch = playEpoch;
+  const ab = await loadDecodedWav(audioPath);
+  await playBuffer(ab, audioPath, myEpoch);
 }
 
 /** Strip markdown, code blocks, links, and citation tags into clean spoken prose. */
 export function stripForSpeech(text: string): string {
-  const clean = text
+  return text
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
@@ -163,46 +190,90 @@ export function stripForSpeech(text: string): string {
     .replace(/[*_~]+/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  if (clean.length <= 1200) return clean;
-  const cut = clean.slice(0, 1200);
-  const lastPeriod = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("? "), cut.lastIndexOf("! "));
-  return lastPeriod > 400 ? cut.slice(0, lastPeriod + 1) : cut;
 }
 
-/** Synthesize with Kokoro CPU INT8 (`0 MB VRAM`) and play through speakers without offloading Master. */
-export async function speakText(
-  text: string,
-  mode: Mode,
-): Promise<{ audioPath: string; durationSec: number } | null> {
-  if (!isTauri()) return null;
-  const spoken = stripForSpeech(text);
-  if (!spoken) return null;
-  const epoch = ++playEpoch;
+/** Split spoken reply into snappy sentence chunks (~150 chars first for instant audio playback). */
+function chunkForSpeech(clean: string): string[] {
+  if (!clean) return [];
+  const rawSents = clean.match(/[^.!?]+(?:[.!?]+|$)/g) ?? [clean];
+  const chunks: string[] = [];
+  let total = 0;
+  let cur = "";
+  for (const raw of rawSents) {
+    const s = raw.trim();
+    if (!s) continue;
+    const limit = chunks.length === 0 ? 150 : 230;
+    if (cur && cur.length + 1 + s.length > limit) {
+      chunks.push(cur);
+      total += cur.length;
+      if (total >= 600 || chunks.length >= 4) return chunks;
+      cur = s;
+    } else {
+      cur = cur ? `${cur} ${s}` : s;
+    }
+  }
+  if (cur) chunks.push(cur);
+  return chunks;
+}
+
+async function synthChunk(chunk: string, mode: Mode): Promise<{ audioPath: string; durationSec: number } | null> {
   const r = await corePost(
     "/modules/audio-engine/api/v1/tts",
     {
-      text: spoken,
+      text: chunk,
       voice_id: mode === "companion" ? "jarvis_warm_en" : "jarvis_calm_en",
       model_id: "studio/kokoro-int8-en",
       device: "cpu",
       emotion: "auto",
     },
-    120_000,
+    60_000,
   );
   if (!r.ok || !r.body) return null;
-  let audioPath = "";
-  let durationSec = 0;
   try {
     const j = JSON.parse(r.body) as { audio_path?: string; duration_s?: number };
-    audioPath = j.audio_path ?? "";
-    durationSec = Number(j.duration_s ?? 0);
+    return j.audio_path ? { audioPath: j.audio_path, durationSec: Number(j.duration_s ?? 0) } : null;
   } catch {
     return null;
   }
-  if (audioPath && epoch === playEpoch) {
-    await playWavPath(audioPath, epoch).catch(() => {});
+}
+
+/**
+ * Synthesize sentence-by-sentence on CPU Kokoro (`0 MB VRAM`) so the first sentence starts playing in ~1.5-2.5s
+ * while later sentences pre-render behind it.
+ */
+export async function speakText(
+  text: string,
+  mode: Mode,
+  onFirstClip?: (clip: { audioPath: string; durationSec: number }) => void,
+): Promise<{ audioPath: string; durationSec: number } | null> {
+  if (!isTauri()) return null;
+  const chunks = chunkForSpeech(stripForSpeech(text));
+  if (!chunks.length) return null;
+
+  stopPlayback();
+  const epoch = playEpoch;
+
+  let firstClip: { audioPath: string; durationSec: number } | null = null;
+  let nextPromise: Promise<{ audioPath: string; durationSec: number } | null> | null = synthChunk(chunks[0], mode);
+
+  for (let i = 0; i < chunks.length; i++) {
+    if (epoch !== playEpoch || !nextPromise) break;
+    const cur = await nextPromise;
+    if (epoch !== playEpoch || !cur) break;
+    if (!firstClip) {
+      firstClip = cur;
+      onFirstClip?.(cur);
+    }
+    // Kick off the next sentence synthesis while decoding and playing the current one.
+    nextPromise = i + 1 < chunks.length ? synthChunk(chunks[i + 1], mode) : null;
+    try {
+      const ab = await loadDecodedWav(cur.audioPath);
+      await playBuffer(ab, cur.audioPath, epoch);
+    } catch {
+      break;
+    }
   }
-  return audioPath ? { audioPath, durationSec } : null;
+  return firstClip;
 }
 
 /** Encode mono float32 samples resampled to 16 kHz PCM16 RIFF WAV. */
@@ -304,6 +375,7 @@ export class MicRecorder {
     this.chunks = [];
     this.deviceLabel = "";
     this.stream = await this.openMicStream();
+    prewarmVoice();
     this.deviceLabel = this.stream.getAudioTracks()[0]?.label ?? "";
     this.ctx = new AudioContext();
     this.sampleRate = this.ctx.sampleRate;
@@ -391,7 +463,16 @@ export async function transcribePath(audioPath: string): Promise<string> {
   for (const model_id of ["studio/faster-whisper-small", "studio/qwen3-asr-0.6b-int8"]) {
     const r = await corePost(
       "/modules/audio-engine/api/v1/transcribe",
-      { audio_path: audioPath, model_id, device: "cpu", language: "en", use_vad: false },
+      {
+        audio_path: audioPath,
+        model_id,
+        device: "cpu",
+        language: "en",
+        use_vad: false,
+        beam_size: 1,
+        word_timestamps: false,
+        export_formats: [],
+      },
       45_000,
     );
     if (r.ok && r.body) {

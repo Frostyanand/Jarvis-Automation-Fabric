@@ -12,6 +12,7 @@ export type AgentEvent =
   | { type: "stats"; tokS?: number; ttftMs?: number }
   | { type: "delegation"; delegation: Delegation }
   | { type: "followup"; text: string } // a later assistant message (e.g. a finished deep-research report)
+  | { type: "audio"; audioPath: string; durationSec?: number } // clip already spoken by an audio tool
   | { type: "done" }
   | { type: "error"; message: string };
 

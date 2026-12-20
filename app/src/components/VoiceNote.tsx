@@ -57,14 +57,9 @@ export function VoiceNote({
       {clip.status === "transcribing" && (
         <div className="vn-meta">
           <span className="vn-status">Transcribing on CPU…</span>
-          {onCancel && (
-            <button type="button" className="vn-act" onClick={onCancel}>
+          {(onRemove || onCancel) && (
+            <button type="button" className="vn-act" onClick={onRemove ?? onCancel}>
               Cancel
-            </button>
-          )}
-          {onRemove && (
-            <button type="button" className="vn-act muted" onClick={onRemove}>
-              Undo
             </button>
           )}
         </div>

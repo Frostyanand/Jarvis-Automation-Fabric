@@ -20,26 +20,30 @@ export function BootScreen() {
       setSteps(list);
       const tauri = isTauri();
       if (tauri && s.settings.autoStartFabric) startFabric().catch(() => {});
-      const deadline = performance.now() + (tauri ? 20_000 : 1_600);
-      await Promise.all(
-        list.map(async (st, i) => {
-          await sleep(220 * i);
-          if (!st.port && !st.module) {
-            setState((m) => ({ ...m, [st.id]: "skip" }));
+      const deadline = performance.now() + (tauri ? 30_000 : 1_600);
+      const pollStep = async (st: BootStep, stopAt: number) => {
+        if (!st.port && !st.module) {
+          setState((m) => ({ ...m, [st.id]: "skip" }));
+          return;
+        }
+        while (alive && performance.now() < stopAt) {
+          const ok = st.module ? await moduleHealthy(st.module) : (await probe(st.port!, st.health_path ?? "/health")).ok;
+          if (ok) {
+            setState((m) => ({ ...m, [st.id]: "ok" }));
             return;
           }
-          while (alive && performance.now() < deadline) {
-            const ok = st.module ? await moduleHealthy(st.module) : (await probe(st.port!, st.health_path ?? "/health")).ok;
-            if (ok) {
-              setState((m) => ({ ...m, [st.id]: "ok" }));
-              return;
-            }
-            if (!tauri) break;
-            await sleep(600);
-          }
-          setState((m) => ({ ...m, [st.id]: tauri ? (st.optional ? "skip" : "fail") : "skip" }));
-        }),
-      );
+          if (!tauri) break;
+          await sleep(450);
+        }
+        setState((m) => ({ ...m, [st.id]: tauri ? (st.optional ? "skip" : "fail") : "skip" }));
+      };
+
+      // Boot Core first so downstream module checks don't race against a cold Core startup.
+      const primary = list.filter((st) => !st.optional);
+      const secondary = list.filter((st) => !!st.optional);
+      await Promise.all(primary.map((st, i) => sleep(150 * i).then(() => pollStep(st, deadline))));
+      const secDeadline = Math.max(deadline, performance.now() + (tauri ? 10_000 : 400));
+      await Promise.all(secondary.map((st, i) => sleep(150 * i).then(() => pollStep(st, secDeadline))));
       if (!alive) return;
       await sleep(450);
       setLeaving(true);
@@ -53,7 +57,7 @@ export function BootScreen() {
   }, []);
 
   const label = (k: StepState | undefined) =>
-    k === "ok" ? "online" : k === "skip" ? (isTauri() ? "not installed" : "preview") : k === "fail" ? "offline" : "starting";
+    k === "ok" ? "online" : k === "skip" ? (isTauri() ? "standby" : "preview") : k === "fail" ? "offline" : "starting…";
 
   return (
     <div className={"boot" + (leaving ? " out" : "")} data-mode={s.mode}>

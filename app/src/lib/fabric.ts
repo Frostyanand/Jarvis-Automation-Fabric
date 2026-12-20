@@ -44,7 +44,7 @@ export async function startFabric(): Promise<string> {
 
 /** Is a module healthy according to Core's service supervisor? */
 export async function moduleHealthy(id: string): Promise<boolean> {
-  const r = await probe(11440, "/v1/services");
+  const r = await probe(11440, "/v1/services?probe=0");
   if (!r.ok || !r.body) return false;
   try {
     const sv = JSON.parse(r.body);
@@ -74,11 +74,12 @@ export interface ModuleStatus {
 }
 
 export interface Telemetry {
-  live: boolean; // true = from Core, false = simulated
-  why?: string; // reason telemetry is simulated
-  cpu: number; // 0..1, or -1 when Core doesn't report it
-  ram: number;
-  vram: number;
+  live: boolean; // true = from Core, false = loading or simulated preview
+  loading?: boolean; // true inside desktop app before Core answers
+  why?: string; // reason telemetry is not live yet
+  cpu: number; // 0..1, or -1 when unknown/loading
+  ram: number; // 0..1, or -1 when unknown/loading
+  vram: number; // 0..1, or -1 when unknown/loading
   vramTotalGb: number;
   ramTotalGb: number;
   gpu: string;
@@ -101,16 +102,32 @@ const ALWAYS_SHOWN_FALLBACK: ModuleStatus[] = [
   { id: "memory-fabric", label: "Memory", port: 11442, state: "offline" },
 ];
 
+function loadingState(why?: string, modules = ALWAYS_SHOWN_FALLBACK): Telemetry {
+  return {
+    live: false,
+    loading: true,
+    why,
+    cpu: -1,
+    ram: -1,
+    vram: -1,
+    vramTotalGb: 0,
+    ramTotalGb: 0,
+    gpu: "Connecting to Core…",
+    modules,
+  };
+}
+
 function simulated(prev?: Telemetry): Telemetry {
   const drift = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v + (Math.random() - 0.5) * 0.06));
   return {
     live: false,
+    loading: false,
     cpu: drift(prev?.cpu ?? 0.18, 0.05, 0.6),
     ram: drift(prev?.ram ?? 0.46, 0.35, 0.7),
     vram: drift(prev?.vram ?? 0.22, 0.1, 0.5),
     vramTotalGb: 6,
     ramTotalGb: 16,
-    gpu: "Simulated · connect Core",
+    gpu: "Simulated · preview",
     modules: prev?.modules ?? ALWAYS_SHOWN_FALLBACK,
   };
 }
@@ -120,10 +137,11 @@ function simulated(prev?: Telemetry): Telemetry {
  * Always shows Core and Memory; other modules appear dynamically while online/loaded.
  */
 export function useTelemetry(busyModules: string[] = []): Telemetry {
-  const [t, setT] = useState<Telemetry>(() => simulated());
+  const [t, setT] = useState<Telemetry>(() => (isTauri() ? loadingState("Connecting to Core…") : simulated()));
   const busyKey = busyModules.join(",");
   useEffect(() => {
     let alive = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
     const tick = async () => {
       let next: Telemetry | null = null;
       let why = "browser preview";
@@ -131,19 +149,17 @@ export function useTelemetry(busyModules: string[] = []): Telemetry {
         try {
           const hw = await probe(11440, "/v1/system/hardware");
           if (!hw.ok || !hw.body) {
-            why = `core status ${hw.status}`;
-            // Still reflect live Memory Fabric even if Core is down
+            why = hw.status ? `core status ${hw.status}` : "connecting to Core…";
             const mem = await probe(11442, "/health");
             const prevMod: ModuleStatus[] = [
               { id: "core", label: "Core", port: 11440, state: "offline" },
               { id: "memory-fabric", label: "Memory", port: 11442, state: mem.ok ? "ready" : "offline" },
             ];
-            next = { ...simulated(), why, modules: prevMod };
+            next = loadingState(why, prevMod);
           } else {
             const sv = await probe(11440, "/v1/services?probe=0");
             const parsedSv = sv.ok && sv.body ? JSON.parse(sv.body) : null;
             next = fromCore(JSON.parse(hw.body), parsedSv);
-            // Double-check Memory directly if Core didn't mark it running yet
             const memEntry = next.modules.find((m) => m.id === "memory-fabric");
             if (memEntry && memEntry.state === "offline") {
               const mem = await probe(11442, "/health");
@@ -152,12 +168,12 @@ export function useTelemetry(busyModules: string[] = []): Telemetry {
           }
         } catch (e) {
           why = String(e).slice(0, 60);
-          next = null;
+          next = loadingState(why);
         }
       }
       if (!alive) return;
       setT((prev) => {
-        const base = next ?? { ...simulated(prev), why };
+        const base = next ?? (isTauri() ? loadingState(why) : { ...simulated(prev), why });
         const busy = new Set(busyKey ? busyKey.split(",") : []);
         const mods = base.modules.map((m) => (busy.has(m.id) ? { ...m, state: "busy" as const } : m));
         for (const id of busy) {
@@ -167,12 +183,15 @@ export function useTelemetry(busyModules: string[] = []): Telemetry {
         }
         return { ...base, modules: mods };
       });
+      if (alive) {
+        const delay = isTauri() && !next?.live ? 700 : 2500;
+        timer = setTimeout(tick, delay);
+      }
     };
     tick();
-    const id = setInterval(tick, 2500);
     return () => {
       alive = false;
-      clearInterval(id);
+      if (timer) clearTimeout(timer);
     };
   }, [busyKey]);
   return t;
