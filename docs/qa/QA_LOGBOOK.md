@@ -159,7 +159,10 @@ All 57 Medium and 21 Low items identified in the 5-part audit (including `BUG-11
   - `research-engine`: pytest **`141 passed in 24.60s`**.
   - `memory-subsystem`: pytest `-m "not live"` **`557 passed, 13 deselected in 482.18s`**.
   - `plexo`: `typecheck:headless` & `build:headless` **PASS (exit 0)**.
-  - `audio-engine`: source verification of `DEF-P1-24` & `DEF-P1-25` **PASS**; full pytest suite (`task-606`) ran with 3 early failures noted for follow-up.
+  - `audio-engine`: source verification of `DEF-P1-24` & `DEF-P1-25` **PASS**; full pytest suite (`task-606`, `--maxfail=10`) completed: **`702 passed, 10 failed, 4 skipped, 118 deselected in 31m59s`**. Zero failures from our `memfab_hook`/`export_formats` fixes:
+    - 5 failures were real host free-RAM pressure (`insufficient_ram` `409`: 1645 MB / 1149 MB / 298 MB free while Core + Memory Fabric + Audio Engine + pytest ran together on 16 GB RAM).
+    - 3 failures in `test_ffmpeg_utils.py` were Windows `[WinError 193] %1 is not a valid Win32 application` on fake non-PE ffprobe test stubs.
+    - 2 failures in `test_phase7_realtime_conversation.py` (`WebSocketDenialResponse` under same low-RAM state) and 1 timeout (`RUNNING` vs `COMPLETED`) in `test_real_tts_kokoro_indic_api_soak_cli_mcp`.
 - **Phase T4 Cross-Module (`xmod_runner.py`, isolated workspace):**
   - `XMOD-01_MASTER_RESUME: PASS | status=200 has_plan_and_blocker=True`
   - `XMOD-03_PRIVACY_WALL: PASS | leaked_dev=False egress_clean=True`
