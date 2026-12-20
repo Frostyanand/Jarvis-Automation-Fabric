@@ -50,6 +50,10 @@ if (-not $SkipModuleClone) {
         $modDir = Join-Path $ModulesDir $mod.folder
         if (-not (Test-Path $modDir)) {
             $cloneUrl = if ($UseSsh) { $mod.repo_ssh } else { $mod.repo_https }
+            if ([string]::IsNullOrWhiteSpace($cloneUrl)) {
+                Write-Host "  [LOCAL] modules\$($mod.folder) has no remote git repo configured yet; skipping clone." -ForegroundColor DarkYellow
+                continue
+            }
             Write-Host "  Cloning '$($mod.folder)' from $cloneUrl..." -ForegroundColor Cyan
             git clone $cloneUrl $modDir
             if ($LASTEXITCODE -ne 0 -and -not $UseSsh -and $mod.repo_ssh) {
@@ -104,6 +108,30 @@ $crSetup = Join-Path $ModulesDir "cloud-router\scripts\setup.ps1"
 if (Test-Path $crSetup) {
     & $crSetup
     if ($LASTEXITCODE -ne 0) { throw "Cloud Router setup failed." }
+}
+
+# 5c. Run CLI Bridge Module setup (Native CLI Escalation Bridge)
+Write-Host "`n[5c/6] Running CLI Bridge Module setup..." -ForegroundColor Yellow
+$cbSetup = Join-Path $ModulesDir "cli-bridge\scripts\setup.ps1"
+if (Test-Path $cbSetup) {
+    & $cbSetup
+    if ($LASTEXITCODE -ne 0) { throw "CLI Bridge setup failed." }
+}
+
+# 5d. Run Plexo Module setup (Headless Multi-NIC Transfer Module)
+Write-Host "`n[5d/6] Running Plexo Module setup..." -ForegroundColor Yellow
+$plexoSetup = Join-Path $ModulesDir "plexo\scripts\setup.ps1"
+if (Test-Path $plexoSetup) {
+    & $plexoSetup
+    if ($LASTEXITCODE -ne 0) { throw "Plexo setup failed." }
+}
+
+# 5e. Run Memory Fabric Module setup
+Write-Host "`n[5e/6] Running Memory Fabric Module setup..." -ForegroundColor Yellow
+$memSetup = Join-Path $ModulesDir "memory-subsystem\scripts\setup.ps1"
+if (Test-Path $memSetup) {
+    & $memSetup
+    if ($LASTEXITCODE -ne 0) { throw "Memory Fabric setup failed." }
 }
 
 # 6. Run Resonance Audio Engine internal setup (probes hardware via Core, installs .venv-speech + models)

@@ -24,3 +24,11 @@ workspaces/*
 *.pid
 .DS_Store
 Thumbs.db
+
+# Local browser-test output
+.playwright-mcp/
+
+# Local agent worktrees, staged model weights, and TS build cache
+.claude/
+_staged_audio_models/
+app/tsconfig.tsbuildinfo

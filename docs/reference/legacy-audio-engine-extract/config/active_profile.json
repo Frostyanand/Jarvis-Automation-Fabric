@@ -1,0 +1,148 @@
+{
+  "updated_utc": "2026-12-07T09:33:14.017240+00:00",
+  "selected_profile": "laptop_6gb",
+  "profile_label": "Laptop Hybrid Tier (4-8 GB VRAM, e.g. RTX 4050 6 GB)",
+  "host_hardware_snapshot": {
+    "cpu": "13th Gen Intel(R) Core(TM) i7-13700HX",
+    "logical_processors": 24,
+    "total_ram_mb": 16104,
+    "nvidia_gpu_found": true,
+    "nvidia_gpu_name": "NVIDIA GeForce RTX 4050 Laptop GPU",
+    "total_vram_mb": 6141,
+    "tier": "laptop_hybrid_vram"
+  },
+  "live_voice": {
+    "vad_model": "silero-vad-v5",
+    "asr_model": "qwen3-asr-0.6b-int8",
+    "asr_comparator": "faster-whisper-small",
+    "asr_device": "cpu",
+    "tts_model": "kokoro-int8-en",
+    "tts_fallback": "indic-tiny-tts-english",
+    "tts_device": "cpu",
+    "concurrent_with_master": true,
+    "core_lease_mode": "gpu-slot-light",
+    "priority": 95
+  },
+  "expressive_tts": {
+    "model": "qwen3-tts-0.6b-custom",
+    "device": "cuda",
+    "exclusive_if_master_loaded": true
+  },
+  "meeting_diarization": {
+    "model": "moss-transcribe-diarize",
+    "device": "cuda",
+    "exclusive": true
+  },
+  "music_generation": {
+    "model": "ace-step-1.5-turbo",
+    "device": "cuda",
+    "exclusive": true,
+    "min_ram_mb": 4500
+  },
+  "models": {
+    "silero-vad-v5": {
+      "installed": true,
+      "category": "vad",
+      "runtime": "onnx-cpu",
+      "path": "C:\\Vault 1\\Frosty Coder\\Projects\\Jarvis-Automation\\modules\\audio-engine\\models\\vad\\silero-vad-v5\\silero_vad_v5.onnx",
+      "vram_est_mb": 0,
+      "ram_est_mb": 40
+    },
+    "qwen3-asr-0.6b-int8": {
+      "installed": true,
+      "category": "asr",
+      "runtime": "sherpa-onnx",
+      "path": "C:\\Vault 1\\Frosty Coder\\Projects\\Jarvis-Automation\\modules\\audio-engine\\models\\asr\\qwen3-asr-0.6b-int8",
+      "vram_est_mb": 0,
+      "ram_est_mb": 1400
+    },
+    "faster-whisper-small": {
+      "installed": true,
+      "category": "asr",
+      "runtime": "faster-whisper",
+      "path": "C:\\Vault 1\\Frosty Coder\\Projects\\Jarvis-Automation\\modules\\audio-engine\\models\\asr\\faster-whisper-small",
+      "vram_est_mb": 700,
+      "ram_est_mb": 750
+    },
+    "faster-whisper-large-v3-turbo": {
+      "installed": false,
+      "category": "asr",
+      "runtime": "faster-whisper",
+      "path": "C:\\Vault 1\\Frosty Coder\\Projects\\Jarvis-Automation\\modules\\audio-engine\\models\\asr\\faster-whisper-large-v3-turbo",
+      "vram_est_mb": 2200,
+      "ram_est_mb": 2200
+    },
+    "qwen3-asr-0.6b-hf": {
+      "installed": false,
+      "category": "asr",
+      "runtime": "transformers-torch",
+      "path": "C:\\Vault 1\\Frosty Coder\\Projects\\Jarvis-Automation\\modules\\audio-engine\\models\\asr\\qwen3-asr-0.6b-hf",
+      "vram_est_mb": 2000,
+      "ram_est_mb": 2000
+    },
+    "qwen3-asr-1.7b-hf": {
+      "installed": false,
+      "category": "asr",
+      "runtime": "transformers-torch",
+      "path": "C:\\Vault 1\\Frosty Coder\\Projects\\Jarvis-Automation\\modules\\audio-engine\\models\\asr\\qwen3-asr-1.7b-hf",
+      "vram_est_mb": 4200,
+      "ram_est_mb": 3800
+    },
+    "kokoro-int8-en": {
+      "installed": true,
+      "category": "tts",
+      "runtime": "kokoro-onnx",
+      "path": "C:\\Vault 1\\Frosty Coder\\Projects\\Jarvis-Automation\\modules\\audio-engine\\models\\tts\\kokoro-int8-en",
+      "vram_est_mb": 0,
+      "ram_est_mb": 350
+    },
+    "indic-tiny-tts-english": {
+      "installed": true,
+      "category": "tts",
+      "runtime": "indic-tiny",
+      "path": "C:\\Vault 1\\Frosty Coder\\Projects\\Jarvis-Automation\\modules\\audio-engine\\models\\tts\\indic-tiny-tts-english",
+      "vram_est_mb": 0,
+      "ram_est_mb": 300
+    },
+    "moss-tts-nano-100m": {
+      "installed": false,
+      "category": "tts",
+      "runtime": "moss-tts-nano",
+      "path": "C:\\Vault 1\\Frosty Coder\\Projects\\Jarvis-Automation\\modules\\audio-engine\\models\\tts\\moss-tts-nano-100m",
+      "vram_est_mb": 0,
+      "ram_est_mb": 650
+    },
+    "qwen3-tts-0.6b-custom": {
+      "installed": false,
+      "category": "tts",
+      "runtime": "qwen3-tts",
+      "path": "C:\\Vault 1\\Frosty Coder\\Projects\\Jarvis-Automation\\modules\\audio-engine\\models\\tts\\qwen3-tts-0.6b-custom",
+      "vram_est_mb": 2200,
+      "ram_est_mb": 2200
+    },
+    "qwen3-tts-0.6b-base": {
+      "installed": false,
+      "category": "tts",
+      "runtime": "qwen3-tts",
+      "path": "C:\\Vault 1\\Frosty Coder\\Projects\\Jarvis-Automation\\modules\\audio-engine\\models\\tts\\qwen3-tts-0.6b-base",
+      "vram_est_mb": 2200,
+      "ram_est_mb": 2200
+    },
+    "moss-transcribe-diarize": {
+      "installed": false,
+      "category": "diarization",
+      "runtime": "moss-diarize",
+      "path": "C:\\Vault 1\\Frosty Coder\\Projects\\Jarvis-Automation\\modules\\audio-engine\\models\\diarization\\moss-transcribe-diarize",
+      "vram_est_mb": 3200,
+      "ram_est_mb": 3000
+    },
+    "ace-step-1.5-turbo": {
+      "installed": false,
+      "category": "music",
+      "runtime": "ace-step",
+      "path": "C:\\Vault 1\\Frosty Coder\\Projects\\Jarvis-Automation\\modules\\audio-engine\\models\\music\\ace-step-1.5-turbo",
+      "vram_est_mb": 5200,
+      "ram_est_mb": 6500
+    }
+  }
+}

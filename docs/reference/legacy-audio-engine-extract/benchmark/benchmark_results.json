@@ -1,0 +1,351 @@
+{
+  "tts": {
+    "kokoro-int8-en": {
+      "load_ms": 651.4,
+      "rss_delta_mb": 0.0,
+      "avg_gen_ms": 948.4,
+      "avg_rtf": 0.2161,
+      "runs": [
+        {
+          "key": "ack",
+          "gen_ms": 403.9,
+          "dur_s": 1.899,
+          "rtf": 0.2127,
+          "sr": 24000
+        },
+        {
+          "key": "tech_cmd",
+          "gen_ms": 1394.3,
+          "dur_s": 5.909,
+          "rtf": 0.236,
+          "sr": 24000
+        },
+        {
+          "key": "indian_names",
+          "gen_ms": 831.2,
+          "dur_s": 3.989,
+          "rtf": 0.2084,
+          "sr": 24000
+        },
+        {
+          "key": "numbers",
+          "gen_ms": 1049.6,
+          "dur_s": 4.907,
+          "rtf": 0.2139,
+          "sr": 24000
+        },
+        {
+          "key": "companion",
+          "gen_ms": 1063.1,
+          "dur_s": 5.077,
+          "rtf": 0.2094,
+          "sr": 24000
+        }
+      ]
+    },
+    "indic-tiny-tts-english": {
+      "load_ms": 340.2,
+      "rss_delta_mb": 0.0,
+      "voices": [
+        "female",
+        "male"
+      ],
+      "avg_gen_ms": 182.6,
+      "avg_rtf": 0.036,
+      "runs": [
+        {
+          "key": "ack",
+          "gen_ms": 104.5,
+          "dur_s": 2.592,
+          "rtf": 0.0403,
+          "sr": 24000
+        },
+        {
+          "key": "tech_cmd",
+          "gen_ms": 232.4,
+          "dur_s": 6.283,
+          "rtf": 0.037,
+          "sr": 24000
+        },
+        {
+          "key": "indian_names",
+          "gen_ms": 160.3,
+          "dur_s": 4.448,
+          "rtf": 0.036,
+          "sr": 24000
+        },
+        {
+          "key": "numbers",
+          "gen_ms": 192.1,
+          "dur_s": 5.739,
+          "rtf": 0.0335,
+          "sr": 24000
+        },
+        {
+          "key": "companion",
+          "gen_ms": 223.6,
+          "dur_s": 6.689,
+          "rtf": 0.0334,
+          "sr": 24000
+        }
+      ]
+    }
+  },
+  "vad": {
+    "load_ms": 124.0,
+    "frames_tested": 235,
+    "avg_frame_ms": 0.2318,
+    "p95_frame_ms": 0.4894,
+    "speech_detected": true,
+    "segments_dur_s": [
+      5.938
+    ]
+  },
+  "asr": {
+    "qwen3-asr-0.6b-int8": {
+      "load_ms": 5943.3,
+      "rss_delta_mb": 0.0,
+      "avg_rtf": 0.2901,
+      "avg_wer": 0.2436,
+      "indic_avg_wer": 0.2446,
+      "runs": [
+        {
+          "clip": "indic:ack (Indian-English TTS)",
+          "dur_s": 2.592,
+          "lat_ms": 795.6,
+          "rtf": 0.3069,
+          "wer": 0.3333,
+          "hyp": "Bodied checking the workspace now.",
+          "ref": "Got it, checking the workspace now."
+        },
+        {
+          "clip": "indic:tech_cmd (Indian-English TTS)",
+          "dur_s": 6.283,
+          "lat_ms": 1541.8,
+          "rtf": 0.2454,
+          "wer": 0.4545,
+          "hyp": "Run unit tests in portable agentic dev kit on port eleven thousand four hundred forty.",
+          "ref": "Run unit tests in Portable Agentic Dev Kit on port 11440."
+        },
+        {
+          "clip": "indic:indian_names (Indian-English TTS)",
+          "dur_s": 4.448,
+          "lat_ms": 1432.9,
+          "rtf": 0.3221,
+          "wer": 0.3636,
+          "hyp": "Please call Anurag Sharma or Priya Nair at 5:30 p.m.",
+          "ref": "Please call Anurag Sharma or Priya Nair at five thirty PM."
+        },
+        {
+          "clip": "indic:numbers (Indian-English TTS)",
+          "dur_s": 5.739,
+          "lat_ms": 1358.3,
+          "rtf": 0.2367,
+          "wer": 0.0714,
+          "hyp": "The invoice total is one thousand two hundred forty-five rupees and fifty pais.",
+          "ref": "The invoice total is one thousand two hundred forty five rupees and fifty paise."
+        },
+        {
+          "clip": "indic:companion (Indian-English TTS)",
+          "dur_s": 6.689,
+          "lat_ms": 1769.1,
+          "rtf": 0.2645,
+          "wer": 0.0,
+          "hyp": "That makes sense. Let us inspect the logs first, and then run a quick verification pass.",
+          "ref": "That makes sense. Let us inspect the logs first and then run a quick verification pass."
+        },
+        {
+          "clip": "kokoro:ack (US-English TTS)",
+          "dur_s": 1.899,
+          "lat_ms": 878.0,
+          "rtf": 0.4623,
+          "wer": 0.0,
+          "hyp": "Got it. Checking the workspace now.",
+          "ref": "Got it, checking the workspace now."
+        },
+        {
+          "clip": "kokoro:tech_cmd (US-English TTS)",
+          "dur_s": 5.909,
+          "lat_ms": 1552.4,
+          "rtf": 0.2627,
+          "wer": 0.6364,
+          "hyp": "Run unit tests in portable agentic DevKit on port eleven thousand four hundred forty.",
+          "ref": "Run unit tests in Portable Agentic Dev Kit on port 11440."
+        },
+        {
+          "clip": "kokoro:indian_names (US-English TTS)",
+          "dur_s": 3.989,
+          "lat_ms": 1247.9,
+          "rtf": 0.3128,
+          "wer": 0.1818,
+          "hyp": "Please call Anurag Sharma or Priya Nair at five thirty p.m.",
+          "ref": "Please call Anurag Sharma or Priya Nair at five thirty PM."
+        },
+        {
+          "clip": "kokoro:numbers (US-English TTS)",
+          "dur_s": 4.907,
+          "lat_ms": 1279.2,
+          "rtf": 0.2607,
+          "wer": 0.0714,
+          "hyp": "The invoice total is one thousand two hundred forty-five rupees and fifty pais.",
+          "ref": "The invoice total is one thousand two hundred forty five rupees and fifty paise."
+        },
+        {
+          "clip": "kokoro:companion (US-English TTS)",
+          "dur_s": 5.077,
+          "lat_ms": 1512.1,
+          "rtf": 0.2978,
+          "wer": 0.0,
+          "hyp": "That makes sense. Let us inspect the logs first, and then run a quick verification pass.",
+          "ref": "That makes sense. Let us inspect the logs first and then run a quick verification pass."
+        },
+        {
+          "clip": "real:f1_noise.wav",
+          "dur_s": 19.02,
+          "lat_ms": 4091.4,
+          "rtf": 0.2151,
+          "wer": 0.0968,
+          "hyp": "Okay Charles it looks like we have a problem with the radio what happened yeah someone spilled water on their machine I uh yeah Charles can you hear us one more time.",
+          "ref": "Okay, Charles. It looks like we have a problem with the radio. What happened? Yeah, someone spilled water on their machine. I uh, yeah. Charles, can you hear us? Mamma mia."
+        },
+        {
+          "clip": "real:codeswitch.wav",
+          "dur_s": 6.23,
+          "lat_ms": 1831.1,
+          "rtf": 0.2939,
+          "wer": 0.7143,
+          "hyp": "I'm alone, all by myself. I'm too sad. So no doubt, as to is solo.",
+          "ref": "I'm alone, all by myself. Je suis tout seul. Sono tutto. Estoy solo."
+        }
+      ]
+    },
+    "faster-whisper-small-int8": {
+      "load_ms": 1450.9,
+      "rss_delta_mb": 0.0,
+      "avg_rtf": 0.8279,
+      "avg_wer": 0.27,
+      "indic_avg_wer": 0.2641,
+      "runs": [
+        {
+          "clip": "indic:ack (Indian-English TTS)",
+          "dur_s": 2.592,
+          "lat_ms": 3888.4,
+          "rtf": 1.5002,
+          "wer": 0.3333,
+          "hyp": "Budget, Checking the Workspace Now",
+          "ref": "Got it, checking the workspace now."
+        },
+        {
+          "clip": "indic:tech_cmd (Indian-English TTS)",
+          "dur_s": 6.283,
+          "lat_ms": 3803.8,
+          "rtf": 0.6054,
+          "wer": 0.0,
+          "hyp": "Run Unit tests in Portable Agentic Dev Kit on Port 11440.",
+          "ref": "Run unit tests in Portable Agentic Dev Kit on port 11440."
+        },
+        {
+          "clip": "indic:indian_names (Indian-English TTS)",
+          "dur_s": 4.448,
+          "lat_ms": 3765.3,
+          "rtf": 0.8465,
+          "wer": 0.2727,
+          "hyp": "Please call Anurag Sharma or Priya Nair at 5.30pm.",
+          "ref": "Please call Anurag Sharma or Priya Nair at five thirty PM."
+        },
+        {
+          "clip": "indic:numbers (Indian-English TTS)",
+          "dur_s": 5.739,
+          "lat_ms": 3730.1,
+          "rtf": 0.65,
+          "wer": 0.7143,
+          "hyp": "The invoice total is Rs 1,245.50.",
+          "ref": "The invoice total is one thousand two hundred forty five rupees and fifty paise."
+        },
+        {
+          "clip": "indic:companion (Indian-English TTS)",
+          "dur_s": 6.689,
+          "lat_ms": 3765.7,
+          "rtf": 0.563,
+          "wer": 0.0,
+          "hyp": "That makes sense. Let us inspect the logs first and then run a quick verification pass.",
+          "ref": "That makes sense. Let us inspect the logs first and then run a quick verification pass."
+        },
+        {
+          "clip": "kokoro:ack (US-English TTS)",
+          "dur_s": 1.899,
+          "lat_ms": 3517.4,
+          "rtf": 1.8522,
+          "wer": 0.0,
+          "hyp": "Got it, checking the workspace now.",
+          "ref": "Got it, checking the workspace now."
+        },
+        {
+          "clip": "kokoro:tech_cmd (US-English TTS)",
+          "dur_s": 5.909,
+          "lat_ms": 3754.2,
+          "rtf": 0.6353,
+          "wer": 0.1818,
+          "hyp": "Run Unit Tests in Portable Agentic Dev Kit on Port 11,440.",
+          "ref": "Run unit tests in Portable Agentic Dev Kit on port 11440."
+        },
+        {
+          "clip": "kokoro:indian_names (US-English TTS)",
+          "dur_s": 3.989,
+          "lat_ms": 3849.0,
+          "rtf": 0.9649,
+          "wer": 0.2727,
+          "hyp": "Please call Anurag Sharma or Priya Nair at 5.30pm.",
+          "ref": "Please call Anurag Sharma or Priya Nair at five thirty PM."
+        },
+        {
+          "clip": "kokoro:numbers (US-English TTS)",
+          "dur_s": 4.907,
+          "lat_ms": 3592.2,
+          "rtf": 0.7321,
+          "wer": 0.5714,
+          "hyp": "The invoice total is 1,245 rupees and 50 pays.",
+          "ref": "The invoice total is one thousand two hundred forty five rupees and fifty paise."
+        },
+        {
+          "clip": "kokoro:companion (US-English TTS)",
+          "dur_s": 5.077,
+          "lat_ms": 4017.1,
+          "rtf": 0.7912,
+          "wer": 0.0,
+          "hyp": "That makes sense. Let us inspect the logs first and then run a quick verification pass.",
+          "ref": "That makes sense. Let us inspect the logs first and then run a quick verification pass."
+        },
+        {
+          "clip": "real:f1_noise.wav",
+          "dur_s": 19.02,
+          "lat_ms": 4287.4,
+          "rtf": 0.2254,
+          "wer": 0.3226,
+          "hyp": "Ok Charles, it looks like we have a problem with the radio What happened? Yeah, someone spilled water on their machine and changed it I uh, yeah Charles, can you hear us? I'm on the other side",
+          "ref": "Okay, Charles. It looks like we have a problem with the radio. What happened? Yeah, someone spilled water on their machine. I uh, yeah. Charles, can you hear us? Mamma mia."
+        },
+        {
+          "clip": "real:codeswitch.wav",
+          "dur_s": 6.23,
+          "lat_ms": 3541.6,
+          "rtf": 0.5685,
+          "wer": 0.5714,
+          "hyp": "I'm alone all by myself. I'm all alone. I'm all alone.",
+          "ref": "I'm alone, all by myself. Je suis tout seul. Sono tutto. Estoy solo."
+        }
+      ]
+    }
+  },
+  "co_residency_with_qwen3_5_9b": {
+    "ok": true,
+    "llm_warmup_ms": 17646.2,
+    "llm_reply": "OK",
+    "free_vram_mb_with_llm_loaded": 1814,
+    "free_ram_mb_with_llm_loaded": 451,
+    "concurrent_asr_ms": 1806.7,
+    "concurrent_asr_text": "Run unit tests in portable, agentic DevKit on port eleven thousand four hundred forty.",
+    "concurrent_tts_ms": 540.4,
+    "concurrent_tts_dur_s": 1.664
+  }
+}

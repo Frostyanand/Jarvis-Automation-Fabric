@@ -26,6 +26,27 @@ if (Test-Path $crCheck) {
     & $crCheck
 }
 
+# 2c. CLI Bridge Module audit
+$cbCheck = Join-Path $JarvisRoot "modules\cli-bridge\CHECK.bat"
+if (Test-Path $cbCheck) {
+    Write-Host "`n--- Checking module: cli-bridge ---" -ForegroundColor Cyan
+    & $cbCheck
+}
+
+# 2d. Plexo Module audit
+$plexoCheck = Join-Path $JarvisRoot "modules\plexo\CHECK.bat"
+if (Test-Path $plexoCheck) {
+    Write-Host "`n--- Checking module: plexo ---" -ForegroundColor Cyan
+    & $plexoCheck
+}
+
+# 2e. Memory Fabric Module audit
+$memCheck = Join-Path $JarvisRoot "modules\memory-subsystem\CHECK.bat"
+if (Test-Path $memCheck) {
+    Write-Host "`n--- Checking module: memory-fabric ---" -ForegroundColor Cyan
+    & $memCheck
+}
+
 # 3. Audio Engine audit
 $audCheck = Join-Path $JarvisRoot "modules\audio-engine\CHECK.bat"
 if (Test-Path $audCheck) {

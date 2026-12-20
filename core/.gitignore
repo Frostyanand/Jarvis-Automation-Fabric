@@ -1,0 +1,16 @@
+# Central Core generated binaries, runtimes, caches, logs & state (rebuilt by SETUP.bat)
+bin/
+cache/
+logs/
+runtime/
+state/
+toolchain/
+tools/
+
+# Temporary files & local scratch
+*.tmp
+*.tmp.*
+*.log
+*.pid
+.DS_Store
+Thumbs.db
