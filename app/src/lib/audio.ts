@@ -8,6 +8,8 @@ interface VoiceConfig {
   port: number;
   stream_stt: boolean;
   overlap_tts: boolean;
+  tts_voice_command?: string;
+  tts_voice_companion?: string;
 }
 
 const DEFAULT_VOICE_CFG: VoiceConfig = {
@@ -15,6 +17,8 @@ const DEFAULT_VOICE_CFG: VoiceConfig = {
   port: 11461,
   stream_stt: true,
   overlap_tts: true,
+  tts_voice_command: "jarvis_indian_male_en",
+  tts_voice_companion: "jarvis_indian_en",
 };
 
 let voiceCfgCache: VoiceConfig | null = null;
@@ -34,6 +38,8 @@ async function getVoiceConfig(): Promise<VoiceConfig> {
       port: Number(v.port) > 0 ? Number(v.port) : 11461,
       stream_stt: v.stream_stt !== false,
       overlap_tts: v.overlap_tts !== false,
+      tts_voice_command: v.tts_voice_command ?? "jarvis_indian_male_en",
+      tts_voice_companion: v.tts_voice_companion ?? "jarvis_indian_en",
     };
   } catch {
     voiceCfgCache = DEFAULT_VOICE_CFG;
@@ -305,7 +311,11 @@ function chunkForSpeech(clean: string): string[] {
 }
 
 async function synthChunk(chunk: string, mode: Mode): Promise<SynthClip | null> {
-  const voiceId = mode === "companion" ? "jarvis_warm_en" : "jarvis_calm_en";
+  const vcfg = await getVoiceConfig();
+  const voiceId =
+    mode === "companion"
+      ? (vcfg.tts_voice_companion ?? "jarvis_indian_en")
+      : (vcfg.tts_voice_command ?? "jarvis_indian_male_en");
   const fastPort = await isFastDaemonReady();
   if (fastPort) {
     const fr = await localPost(
@@ -652,17 +662,19 @@ export class MicRecorder {
     const sr = Math.max(1, this.sampleRate);
     const pendingSamples = this.totalSamples - this.committedSamples;
     const pendingSec = pendingSamples / sr;
-    if (pendingSec < (forceCheck ? 0.45 : 3.2)) return;
+    // Keep <=9s turns intact (1.5-2s decode, zero mid-word slice); split long dictations only on real pauses.
+    if (pendingSec < (forceCheck ? 1.5 : 9.0)) return;
 
-    // Split naturally during brief pauses after >=3.2s speech, or cap segment at 5.5s
-    const lastChunk = this.chunks[this.chunks.length - 1];
+    const tailFrames = this.chunks.slice(-3);
     let tailRms = 1;
-    if (lastChunk && lastChunk.length > 0) {
-      let sq = 0;
-      for (let i = 0; i < lastChunk.length; i++) sq += lastChunk[i] * lastChunk[i];
-      tailRms = Math.sqrt(sq / lastChunk.length);
+    let tailLen = 0;
+    let tailSq = 0;
+    for (const f of tailFrames) {
+      tailLen += f.length;
+      for (let i = 0; i < f.length; i++) tailSq += f[i] * f[i];
     }
-    if (!forceCheck && pendingSec < 5.5 && tailRms > 0.012) return;
+    if (tailLen > 0) tailRms = Math.sqrt(tailSq / tailLen);
+    if (!forceCheck && pendingSec < 14.0 && tailRms > 0.008) return;
 
     const endSample = this.totalSamples;
     const slice = sliceFloatChunks(this.chunks, this.committedSamples, endSample);
