@@ -5,7 +5,7 @@
   {
    "id": "audio.speak",
    "tool": "studio_tts_speak",
-   "summary": "Speak text with a local voice; saves an audio file",
+   "summary": "Save a spoken audio file using a local voice",
    "permission": "safe",
    "expose": [
     "text",
@@ -13,10 +13,10 @@
     "emotion",
     "rate"
    ],
-   "use_when": "the user wants something read or said aloud, or an audio file of text",
+   "use_when": "ONLY when the user explicitly asks to create/save an audio file or test a named voice (never call this for normal voice or chat replies, as replies are already spoken automatically)",
    "notes": [
-    "Call audio.voices to see voice ids. Keep text under ~1500 characters per call; split long text.",
-    "Report the saved file path from the result; never claim it played."
+    "Default voice_id to jarvis_british_male_en unless the user asks for another voice. Keep text under ~1500 characters per call.",
+    "Report the saved file path from the result."
    ],
    "output": {
     "pick": [

@@ -17,8 +17,8 @@ const DEFAULT_VOICE_CFG: VoiceConfig = {
   port: 11461,
   stream_stt: true,
   overlap_tts: true,
-  tts_voice_command: "jarvis_indian_male_en",
-  tts_voice_companion: "jarvis_indian_en",
+  tts_voice_command: "jarvis_british_male_en",
+  tts_voice_companion: "jarvis_warm_en",
 };
 
 let voiceCfgCache: VoiceConfig | null = null;
@@ -38,8 +38,8 @@ async function getVoiceConfig(): Promise<VoiceConfig> {
       port: Number(v.port) > 0 ? Number(v.port) : 11461,
       stream_stt: v.stream_stt !== false,
       overlap_tts: v.overlap_tts !== false,
-      tts_voice_command: v.tts_voice_command ?? "jarvis_indian_male_en",
-      tts_voice_companion: v.tts_voice_companion ?? "jarvis_indian_en",
+      tts_voice_command: v.tts_voice_command ?? "jarvis_british_male_en",
+      tts_voice_companion: v.tts_voice_companion ?? "jarvis_warm_en",
     };
   } catch {
     voiceCfgCache = DEFAULT_VOICE_CFG;
@@ -314,14 +314,14 @@ async function synthChunk(chunk: string, mode: Mode): Promise<SynthClip | null> 
   const vcfg = await getVoiceConfig();
   const voiceId =
     mode === "companion"
-      ? (vcfg.tts_voice_companion ?? "jarvis_indian_en")
-      : (vcfg.tts_voice_command ?? "jarvis_indian_male_en");
+      ? (vcfg.tts_voice_companion ?? "jarvis_warm_en")
+      : (vcfg.tts_voice_command ?? "jarvis_british_male_en");
   const fastPort = await isFastDaemonReady();
   if (fastPort) {
     const fr = await localPost(
       fastPort,
       "/tts",
-      { text: chunk, voice_id: voiceId, speed: 1.0, save_file: true },
+      { text: chunk, voice_id: voiceId, speed: 1.06, save_file: true },
       30_000,
     ).catch(() => null);
     if (fr?.ok && fr.body) {
@@ -403,7 +403,7 @@ export interface StreamingSpeaker {
 
 /** Extract complete sentences cleanly as tokens stream from the LLM. */
 function popReadySentence(rem: string, chunkCount: number): { chunk: string; rest: string } | null {
-  const maxLen = chunkCount === 0 ? 150 : 230;
+  const maxLen = chunkCount === 0 ? 90 : 210;
   let cut = -1;
   for (let i = 0; i < rem.length; i++) {
     const ch = rem[i];
@@ -411,10 +411,10 @@ function popReadySentence(rem: string, chunkCount: number): { chunk: string; res
       cut = i + 1;
       break;
     }
-    if ((ch === "." || ch === "!" || ch === "?") && i >= 20) {
+    if ((ch === "." || ch === "!" || ch === "?" || (chunkCount === 0 && (ch === "," || ch === ";"))) && i >= 22) {
       const next = rem[i + 1] ?? "";
       const prev = i > 0 ? rem[i - 1] : "";
-      // Skip decimal numbers like `1.5` or single-digit list prefixes like `1. `
+      // Skip decimal numbers like `1.5` or list prefixes like `1. `
       if (ch === "." && /\d/.test(prev) && (/\d/.test(next) || i < 4)) continue;
       if (!next || /\s/.test(next)) {
         cut = i + 1;

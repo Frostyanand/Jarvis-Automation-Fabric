@@ -194,7 +194,8 @@ export class Brain {
       this.dispatcher.track(cap, null, args, hooks);
       return { kind: "feed", feed: this.startedFeed(cap, "") };
     }
-    const o = await this.dispatcher.run(cap, args);
+    const callArgs = cap.id === "audio.speak" && !args.voice_id ? { ...args, voice_id: "jarvis_british_male_en" } : args;
+    const o = await this.dispatcher.run(cap, callArgs);
     if (!o.ok) {
       host.delegation({ ...d, status: "error", progress: 1 });
       void this.memory.capture({ kind: "capability", mode: "command", text: o.error, capability: cap.id, ok: false }).catch(() => {});
