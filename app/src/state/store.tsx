@@ -1,6 +1,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef } from "react";
 import { mockBackend, type AgentBackend } from "../lib/agent";
-import { saveTempWav, speakText, stopPlayback, transcribePath } from "../lib/audio";
+import {
+  createStreamingSpeaker,
+  saveTempWav,
+  stopPlayback,
+  transcribePath,
+  transcribeWavBytes,
+  type MicStopResult,
+  type StreamingSpeaker,
+} from "../lib/audio";
 import { isTauri } from "../lib/fabric";
 import { ensureMode, onRuntimeStatus, runtimeConfig, tauriBackend, type RuntimeInfo } from "../lib/runtime";
 import {
@@ -161,7 +169,7 @@ interface Ctx {
   s: State;
   dispatch: React.Dispatch<Action>;
   send: (text: string, opts?: { speak?: boolean }) => void;
-  sendVoice: (wavBytes: Uint8Array, durationSec: number) => Promise<void>;
+  sendVoice: (clip: MicStopResult) => Promise<void>;
   cancelVoice: (mode: Mode, id: string) => void;
   retryVoice: (mode: Mode, id: string) => void;
   removeVoiceMsg: (mode: Mode, id: string) => void;
@@ -275,6 +283,17 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
         dispatch({ t: "push", mode, msg: { id: replyId, role: "assistant", text: "", at: Date.now(), pending: true } });
         let buf = "";
         let toolSpoke = false;
+        const willSpeak = speak || stateRef.current.settings.voiceReplies;
+        let speaker: StreamingSpeaker | null = willSpeak
+          ? createStreamingSpeaker("command", (res) => {
+              dispatch({
+                t: "patchMsg",
+                mode,
+                id: replyId,
+                patch: { audio: { path: res.audioPath, durationSec: res.durationSec, status: "ready" } },
+              });
+            })
+          : null;
         let actingTimer: ReturnType<typeof setTimeout> | null = null;
         const ctx = { companionName: stateRef.current.settings.companionName, activity: stateRef.current.idleActivity };
         let reasoning = "";
@@ -285,6 +304,8 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
             if (stateRef.current.commandPhase !== "thinking") dispatch({ t: "cmdPhase", p: "thinking" });
           } else if (e.type === "audio") {
             toolSpoke = true;
+            speaker?.abort();
+            speaker = null;
             dispatch({
               t: "patchMsg",
               mode,
@@ -309,6 +330,7 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
           } else if (e.type === "delta") {
             buf += e.text;
             dispatch({ t: "patchMsg", mode, id: replyId, patch: { text: buf } });
+            if (!toolSpoke && shouldSpeak(toolSpoke)) speaker?.push(buf);
             if (stateRef.current.commandPhase !== "acting") dispatch({ t: "cmdPhase", p: "streaming" });
           } else if (e.type === "done" || e.type === "error") {
             if (e.type === "error") buf += `\n[error] ${e.message}`;
@@ -317,18 +339,24 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
             dispatch({ t: "busy", mode, v: false });
             cancelRef.current.command = null;
             if (e.type === "done" && shouldSpeak(toolSpoke) && buf.trim()) {
-              void speakText(buf, "command", (res) => {
-                dispatch({
-                  t: "patchMsg",
-                  mode,
-                  id: replyId,
-                  patch: { audio: { path: res.audioPath, durationSec: res.durationSec, status: "ready" } },
+              if (!speaker) {
+                speaker = createStreamingSpeaker("command", (res) => {
+                  dispatch({
+                    t: "patchMsg",
+                    mode,
+                    id: replyId,
+                    patch: { audio: { path: res.audioPath, durationSec: res.durationSec, status: "ready" } },
+                  });
                 });
-              }).catch(() => {});
+              }
+              void speaker.finish(buf).catch(() => {});
+            } else {
+              speaker?.abort();
             }
           }
         }, ctx);
         cancelRef.current.command = () => {
+          speaker?.abort();
           h.cancel();
           dispatch({ t: "patchMsg", mode, id: replyId, patch: { text: buf + (buf ? " …" : "(stopped)"), pending: false } });
           dispatch({ t: "cmdPhase", p: "idle" });
@@ -346,6 +374,16 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
       const gotDone = new Promise<void>((r) => (finished = r));
       let sawFirst = false;
       const live = () => stateRef.current.settings.liveTyping;
+      let compSpeaker: StreamingSpeaker | null = shouldSpeak(false)
+        ? createStreamingSpeaker("companion", (res) => {
+            dispatch({
+              t: "patchMsg",
+              mode,
+              id: replyId,
+              patch: { audio: { path: res.audioPath, durationSec: res.durationSec, status: "ready" } },
+            });
+          })
+        : null;
 
       dispatch({ t: "compPhase", p: "notified" });
       const ctx = { companionName: stateRef.current.settings.companionName, activity: stateRef.current.idleActivity };
@@ -355,10 +393,12 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
           dispatch({ t: "runtime", mode, info: e.tokS ? { tok_s: e.tokS } : { ttft_ms: e.ttftMs } });
         } else if (e.type === "error") {
           buf = buf || `(she couldn't reply: ${e.message})`;
+          compSpeaker?.abort();
           if (!sawFirst) firstDelta();
           finished();
         } else if (e.type === "delta") {
           buf += e.text;
+          compSpeaker?.push(buf);
           if (!sawFirst) {
             sawFirst = true;
             firstDelta();
@@ -394,14 +434,19 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
         dispatch({ t: "busy", mode, v: false });
         cancelRef.current.companion = null;
         if (shouldSpeak(false) && buf.trim()) {
-          void speakText(buf, "companion", (res) => {
-            dispatch({
-              t: "patchMsg",
-              mode,
-              id: replyId,
-              patch: { audio: { path: res.audioPath, durationSec: res.durationSec, status: "ready" } },
+          if (!compSpeaker) {
+            compSpeaker = createStreamingSpeaker("companion", (res) => {
+              dispatch({
+                t: "patchMsg",
+                mode,
+                id: replyId,
+                patch: { audio: { path: res.audioPath, durationSec: res.durationSec, status: "ready" } },
+              });
             });
-          }).catch(() => {});
+          }
+          void compSpeaker.finish(buf).catch(() => {});
+        } else {
+          compSpeaker?.abort();
         }
         await sleep(1400);
         if (stateRef.current.companionPhase === "sent") {
@@ -412,6 +457,7 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
 
       cancelRef.current.companion = () => {
         cancelled = true;
+        compSpeaker?.abort();
         h.cancel();
         const existing = stateRef.current.messages.companion.find((m) => m.id === replyId);
         if (existing) dispatch({ t: "patchMsg", mode, id: replyId, patch: { pending: false } });
@@ -423,11 +469,29 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
   );
 
   const runVoiceTranscribe = useCallback(
-    async (mode: Mode, id: string, path: string, durationSec: number) => {
+    async (
+      mode: Mode,
+      id: string,
+      path: string,
+      durationSec: number,
+      liveClip?: { wavTailBytes: Uint8Array | null; committedPromise: Promise<string> },
+    ) => {
       const nextEpoch = (voiceEpochsRef.current.get(id) ?? 0) + 1;
       voiceEpochsRef.current.set(id, nextEpoch);
       try {
-        const transcript = await transcribePath(path);
+        let transcript = "";
+        if (liveClip) {
+          const [committedText, tailText] = await Promise.all([
+            liveClip.committedPromise.catch(() => ""),
+            liveClip.wavTailBytes ? transcribeWavBytes(liveClip.wavTailBytes).catch(() => null) : Promise.resolve(""),
+          ]);
+          if (tailText !== null) {
+            transcript = [committedText, tailText].filter(Boolean).join(" ").trim();
+          }
+        }
+        if (!transcript) {
+          transcript = await transcribePath(path);
+        }
         if (voiceEpochsRef.current.get(id) !== nextEpoch) return;
         if (!transcript) {
           dispatch({
@@ -466,16 +530,19 @@ export function StoreProvider({ children, backend = isTauri() ? tauriBackend : m
   );
 
   const sendVoice = useCallback(
-    async (wavBytes: Uint8Array, durationSec: number) => {
+    async (clip: MicStopResult) => {
       const mode = stateRef.current.mode;
-      const path = await saveTempWav(wavBytes);
+      const path = await saveTempWav(clip.wavBytes);
       const id = uid();
       dispatch({
         t: "push",
         mode,
-        msg: { id, role: "user", text: "", at: Date.now(), audio: { path, durationSec, status: "transcribing" } },
+        msg: { id, role: "user", text: "", at: Date.now(), audio: { path, durationSec: clip.durationSec, status: "transcribing" } },
       });
-      void runVoiceTranscribe(mode, id, path, durationSec);
+      void runVoiceTranscribe(mode, id, path, clip.durationSec, {
+        wavTailBytes: clip.wavTailBytes,
+        committedPromise: clip.committedPromise,
+      });
     },
     [runVoiceTranscribe],
   );

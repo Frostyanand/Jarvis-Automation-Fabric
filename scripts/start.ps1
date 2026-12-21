@@ -4,6 +4,19 @@ $JarvisRoot = (Resolve-Path "$PSScriptRoot\..").Path
 
 & (Join-Path $JarvisRoot "core\START_CORE.bat")
 
+$voiceStart = Join-Path $JarvisRoot "modules\audio-engine\scripts\start_voice.ps1"
+$rtCfgPath = Join-Path $JarvisRoot "app\runtime.json"
+$useFastVoice = $true
+if (Test-Path $rtCfgPath) {
+    try {
+        $rtCfg = Get-Content $rtCfgPath -Raw | ConvertFrom-Json
+        if ($null -ne $rtCfg.voice -and $rtCfg.voice.fast_daemon -eq $false) { $useFastVoice = $false }
+    } catch {}
+}
+if ($useFastVoice -and (Test-Path $voiceStart)) {
+    Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile","-ExecutionPolicy","Bypass","-File","`"$voiceStart`"" -WindowStyle Hidden | Out-Null
+}
+
 $coreUrl = "http://127.0.0.1:11440"
 try {
     $res = Invoke-RestMethod -Uri "$coreUrl/v1/services/ensure-essential" -Method Post -Body "{}" -ContentType "application/json" -TimeoutSec 35

@@ -3,16 +3,77 @@ import type { Mode } from "../state/types";
 
 const core = () => import("@tauri-apps/api/core");
 
-async function corePost(path: string, body: unknown, timeoutMs = 60_000): Promise<{ ok: boolean; status: number; body?: string }> {
+interface VoiceConfig {
+  fast_daemon: boolean;
+  port: number;
+  stream_stt: boolean;
+  overlap_tts: boolean;
+}
+
+const DEFAULT_VOICE_CFG: VoiceConfig = {
+  fast_daemon: true,
+  port: 11461,
+  stream_stt: true,
+  overlap_tts: true,
+};
+
+let voiceCfgCache: VoiceConfig | null = null;
+let cachedFastUp: { ok: boolean; at: number } = { ok: false, at: 0 };
+let cachedMicDeviceId: string | null = null;
+let sharedMicCtx: AudioContext | null = null;
+
+async function getVoiceConfig(): Promise<VoiceConfig> {
+  if (voiceCfgCache) return voiceCfgCache;
+  if (!isTauri()) return DEFAULT_VOICE_CFG;
+  try {
+    const { invoke } = await core();
+    const cfg = (await invoke("runtime_config")) as { voice?: Partial<VoiceConfig> } | null;
+    const v = cfg?.voice ?? {};
+    voiceCfgCache = {
+      fast_daemon: v.fast_daemon !== false,
+      port: Number(v.port) > 0 ? Number(v.port) : 11461,
+      stream_stt: v.stream_stt !== false,
+      overlap_tts: v.overlap_tts !== false,
+    };
+  } catch {
+    voiceCfgCache = DEFAULT_VOICE_CFG;
+  }
+  return voiceCfgCache;
+}
+
+async function localPost(port: number, path: string, body: unknown, timeoutMs = 60_000): Promise<{ ok: boolean; status: number; body?: string }> {
   const { invoke } = await core();
   const r = (await invoke("local_request", {
-    port: 11440,
+    port,
     method: "POST",
     path,
     body: JSON.stringify(body),
     timeoutMs,
   })) as { ok: boolean; status: number; body?: string | null };
   return { ok: r.ok, status: r.status, body: r.body ?? undefined };
+}
+
+async function corePost(path: string, body: unknown, timeoutMs = 120_000): Promise<{ ok: boolean; status: number; body?: string }> {
+  return localPost(11440, path, body, timeoutMs);
+}
+
+async function isFastDaemonReady(force = false): Promise<number | null> {
+  if (!isTauri()) return null;
+  const vcfg = await getVoiceConfig();
+  if (!vcfg.fast_daemon) return null;
+  const now = Date.now();
+  if (!force && now - cachedFastUp.at < 8_000) {
+    return cachedFastUp.ok ? vcfg.port : null;
+  }
+  try {
+    const { invoke } = await core();
+    const pr = (await invoke("probe_local", { port: vcfg.port, path: "/health" })) as { ok: boolean };
+    cachedFastUp = { ok: !!pr.ok, at: now };
+    return pr.ok ? vcfg.port : null;
+  } catch {
+    cachedFastUp = { ok: false, at: now };
+    return null;
+  }
 }
 
 let playCtx: AudioContext | null = null;
@@ -36,22 +97,24 @@ export function subscribePlayback(cb: (path: string | null) => void): () => void
   return () => listeners.delete(cb);
 }
 
-/** Pre-warm audio-engine and CPU STT/TTS workers while the user speaks (`0 MB VRAM`). */
+/** Pre-warm slim CPU voice daemon (or single Core ASR worker fallback, `0 MB VRAM`). */
 export function prewarmVoice(): void {
   if (!isTauri()) return;
   const now = Date.now();
-  if (now - prewarmAtMs < 60_000) return;
+  if (now - prewarmAtMs < 30_000) return;
   prewarmAtMs = now;
-  void corePost(
-    "/modules/audio-engine/api/v1/models/studio%2Ffaster-whisper-small/load",
-    { device: "cpu", task_type: "asr" },
-    45_000,
-  ).catch(() => {});
-  void corePost(
-    "/modules/audio-engine/api/v1/models/studio%2Fkokoro-int8-en/load",
-    { device: "cpu", task_type: "tts" },
-    45_000,
-  ).catch(() => {});
+  void (async () => {
+    const fastPort = await isFastDaemonReady(true);
+    if (fastPort) {
+      await localPost(fastPort, "/prewarm", { wait: false }, 10_000).catch(() => {});
+      return;
+    }
+    await corePost(
+      "/modules/audio-engine/api/v1/models/studio%2Ffaster-whisper-small/load",
+      { device: "cpu", task_type: "asr" },
+      60_000,
+    ).catch(() => {});
+  })();
 }
 
 /** Immediately stop any playing TTS/voice clip and cancel any queued spoken chunks. */
@@ -126,6 +189,22 @@ async function decodeWav(ctx: AudioContext, raw: Uint8Array): Promise<AudioBuffe
   return ctx.decodeAudioData(copy);
 }
 
+function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = "";
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(bin);
+}
+
 async function playBuffer(ab: AudioBuffer, labelPath: string, epoch: number): Promise<void> {
   if (epoch !== playEpoch) return;
   if (!playCtx || playCtx.state === "closed") playCtx = new AudioContext();
@@ -161,10 +240,13 @@ async function playBuffer(ab: AudioBuffer, labelPath: string, epoch: number): Pr
   });
 }
 
-async function loadDecodedWav(audioPath: string): Promise<AudioBuffer> {
+async function loadDecodedWav(audioPath: string, wavB64?: string): Promise<AudioBuffer> {
+  if (!playCtx || playCtx.state === "closed") playCtx = new AudioContext();
+  if (wavB64) {
+    return decodeWav(playCtx, base64ToBytes(wavB64));
+  }
   const { invoke } = await core();
   const bytes = (await invoke("read_audio_wav", { path: audioPath })) as number[];
-  if (!playCtx || playCtx.state === "closed") playCtx = new AudioContext();
   return decodeWav(playCtx, new Uint8Array(bytes));
 }
 
@@ -192,6 +274,12 @@ export function stripForSpeech(text: string): string {
     .trim();
 }
 
+interface SynthClip {
+  audioPath: string;
+  durationSec: number;
+  wavB64?: string;
+}
+
 /** Split spoken reply into snappy sentence chunks (~150 chars first for instant audio playback). */
 function chunkForSpeech(clean: string): string[] {
   if (!clean) return [];
@@ -216,12 +304,34 @@ function chunkForSpeech(clean: string): string[] {
   return chunks;
 }
 
-async function synthChunk(chunk: string, mode: Mode): Promise<{ audioPath: string; durationSec: number } | null> {
+async function synthChunk(chunk: string, mode: Mode): Promise<SynthClip | null> {
+  const voiceId = mode === "companion" ? "jarvis_warm_en" : "jarvis_calm_en";
+  const fastPort = await isFastDaemonReady();
+  if (fastPort) {
+    const fr = await localPost(
+      fastPort,
+      "/tts",
+      { text: chunk, voice_id: voiceId, speed: 1.0, save_file: true },
+      30_000,
+    ).catch(() => null);
+    if (fr?.ok && fr.body) {
+      try {
+        const j = JSON.parse(fr.body) as { audio_path?: string; duration_s?: number; wav_b64?: string };
+        if (j.audio_path || j.wav_b64) {
+          return { audioPath: j.audio_path ?? "", durationSec: Number(j.duration_s ?? 0), wavB64: j.wav_b64 };
+        }
+      } catch {
+        /* fall through to Core */
+      }
+    }
+    cachedFastUp = { ok: false, at: Date.now() };
+  }
+
   const r = await corePost(
     "/modules/audio-engine/api/v1/tts",
     {
       text: chunk,
-      voice_id: mode === "companion" ? "jarvis_warm_en" : "jarvis_calm_en",
+      voice_id: voiceId,
       model_id: "studio/kokoro-int8-en",
       device: "cpu",
       emotion: "auto",
@@ -238,7 +348,7 @@ async function synthChunk(chunk: string, mode: Mode): Promise<{ audioPath: strin
 }
 
 /**
- * Synthesize sentence-by-sentence on CPU Kokoro (`0 MB VRAM`) so the first sentence starts playing in ~1.5-2.5s
+ * Synthesize sentence-by-sentence on CPU Kokoro (`0 MB VRAM`) so the first sentence starts playing immediately
  * while later sentences pre-render behind it.
  */
 export async function speakText(
@@ -253,8 +363,8 @@ export async function speakText(
   stopPlayback();
   const epoch = playEpoch;
 
-  let firstClip: { audioPath: string; durationSec: number } | null = null;
-  let nextPromise: Promise<{ audioPath: string; durationSec: number } | null> | null = synthChunk(chunks[0], mode);
+  let firstClip: SynthClip | null = null;
+  let nextPromise: Promise<SynthClip | null> | null = synthChunk(chunks[0], mode);
 
   for (let i = 0; i < chunks.length; i++) {
     if (epoch !== playEpoch || !nextPromise) break;
@@ -262,21 +372,143 @@ export async function speakText(
     if (epoch !== playEpoch || !cur) break;
     if (!firstClip) {
       firstClip = cur;
-      onFirstClip?.(cur);
+      onFirstClip?.({ audioPath: cur.audioPath, durationSec: cur.durationSec });
     }
-    // Kick off the next sentence synthesis while decoding and playing the current one.
     nextPromise = i + 1 < chunks.length ? synthChunk(chunks[i + 1], mode) : null;
     try {
-      const ab = await loadDecodedWav(cur.audioPath);
-      await playBuffer(ab, cur.audioPath, epoch);
+      const ab = await loadDecodedWav(cur.audioPath, cur.wavB64);
+      await playBuffer(ab, cur.audioPath || `mem_chunk_${i}`, epoch);
     } catch {
       break;
     }
   }
-  return firstClip;
+  return firstClip ? { audioPath: firstClip.audioPath, durationSec: firstClip.durationSec } : null;
 }
 
-/** Encode mono float32 samples resampled to 16 kHz PCM16 RIFF WAV. */
+export interface StreamingSpeaker {
+  push(fullRawText: string): void;
+  finish(fullRawText: string): Promise<void>;
+  abort(): void;
+}
+
+/** Extract complete sentences cleanly as tokens stream from the LLM. */
+function popReadySentence(rem: string, chunkCount: number): { chunk: string; rest: string } | null {
+  const maxLen = chunkCount === 0 ? 150 : 230;
+  let cut = -1;
+  for (let i = 0; i < rem.length; i++) {
+    const ch = rem[i];
+    if (ch === "\n" && i >= 18) {
+      cut = i + 1;
+      break;
+    }
+    if ((ch === "." || ch === "!" || ch === "?") && i >= 20) {
+      const next = rem[i + 1] ?? "";
+      const prev = i > 0 ? rem[i - 1] : "";
+      // Skip decimal numbers like `1.5` or single-digit list prefixes like `1. `
+      if (ch === "." && /\d/.test(prev) && (/\d/.test(next) || i < 4)) continue;
+      if (!next || /\s/.test(next)) {
+        cut = i + 1;
+        break;
+      }
+    }
+  }
+  if (cut < 0 && rem.length >= maxLen) {
+    const sp = rem.lastIndexOf(" ", maxLen);
+    if (sp >= 24) cut = sp + 1;
+  }
+  if (cut < 0) return null;
+  const piece = rem.slice(0, cut).trim();
+  const rest = rem.slice(cut).trimStart();
+  if (!piece) return { chunk: "", rest };
+  return { chunk: piece, rest };
+}
+
+/**
+ * Overlapped streaming speaker: triggers first-sentence Kokoro TTS synthesis on the very first
+ * completed sentence during LLM streaming instead of waiting for full turn completion.
+ */
+export function createStreamingSpeaker(
+  mode: Mode,
+  onFirstClip?: (clip: { audioPath: string; durationSec: number }) => void,
+): StreamingSpeaker {
+  stopPlayback();
+  const epoch = playEpoch;
+  let aborted = false;
+  let consumedCleanLen = 0;
+  let emittedChars = 0;
+  let emittedChunks = 0;
+  let firstReported = false;
+  let playChain: Promise<void> = Promise.resolve();
+
+  const enqueueChunk = (chunkText: string) => {
+    const clean = chunkText.trim();
+    if (!clean || aborted || epoch !== playEpoch || emittedChunks >= 4 || emittedChars >= 600) return;
+    const idx = emittedChunks++;
+    emittedChars += clean.length;
+    const synthP = synthChunk(clean, mode);
+    playChain = playChain.then(async () => {
+      if (aborted || epoch !== playEpoch) return;
+      const cur = await synthP;
+      if (aborted || epoch !== playEpoch || !cur) return;
+      if (!firstReported && cur.audioPath) {
+        firstReported = true;
+        onFirstClip?.({ audioPath: cur.audioPath, durationSec: cur.durationSec });
+      }
+      try {
+        const ab = await loadDecodedWav(cur.audioPath, cur.wavB64);
+        if (aborted || epoch !== playEpoch) return;
+        await playBuffer(ab, cur.audioPath || `stream_tts_${idx}`, epoch);
+      } catch {
+        /* ignore */
+      }
+    });
+  };
+
+  const pump = (fullRawText: string, flushTail: boolean) => {
+    if (aborted || epoch !== playEpoch || emittedChunks >= 4 || emittedChars >= 600) return;
+    const clean = stripForSpeech(fullRawText);
+    if (clean.length <= consumedCleanLen) return;
+    let rem = clean.slice(consumedCleanLen);
+    let progressed = 0;
+    while (emittedChunks < 4 && emittedChars < 600) {
+      const popped = popReadySentence(rem, emittedChunks);
+      if (!popped) break;
+      progressed += rem.length - popped.rest.length;
+      rem = popped.rest;
+      if (popped.chunk) enqueueChunk(popped.chunk);
+    }
+    consumedCleanLen += progressed;
+    if (flushTail && rem.trim() && emittedChunks < 4 && emittedChars < 600) {
+      consumedCleanLen = clean.length;
+      for (const tailChunk of chunkForSpeech(rem)) {
+        if (emittedChunks >= 4 || emittedChars >= 600) break;
+        enqueueChunk(tailChunk);
+      }
+    }
+  };
+
+  return {
+    push(fullRawText: string) {
+      pump(fullRawText, false);
+    },
+    async finish(fullRawText: string) {
+      const cfg = await getVoiceConfig();
+      if (aborted || epoch !== playEpoch) return;
+      if (!cfg.overlap_tts && emittedChunks === 0) {
+        await speakText(fullRawText, mode, onFirstClip);
+        return;
+      }
+      pump(fullRawText, true);
+      await playChain;
+    },
+    abort() {
+      aborted = true;
+      if (epoch === playEpoch) stopPlayback();
+    },
+  };
+}
+
+/** Encode mono float32 sample arrays resampled to 16 kHz PCM16 RIFF WAV. */
 function encodeWav16k(chunks: Float32Array[], sourceRate: number): Uint8Array {
   let totalLen = 0;
   for (const c of chunks) totalLen += c.length;
@@ -322,7 +554,34 @@ function encodeWav16k(chunks: Float32Array[], sourceRate: number): Uint8Array {
   return new Uint8Array(buf);
 }
 
-/** Captures microphone audio in WebView2 and exports a 16 kHz mono PCM16 WAV buffer on stop. */
+function sliceFloatChunks(chunks: Float32Array[], startSample: number, endSample: number): Float32Array[] {
+  const out: Float32Array[] = [];
+  let cursor = 0;
+  for (const c of chunks) {
+    const next = cursor + c.length;
+    if (next > startSample && cursor < endSample) {
+      const a = Math.max(0, startSample - cursor);
+      const b = Math.min(c.length, endSample - cursor);
+      if (b > a) out.push(c.subarray(a, b));
+    }
+    cursor = next;
+    if (cursor >= endSample) break;
+  }
+  return out;
+}
+
+export interface MicStopResult {
+  wavBytes: Uint8Array;
+  wavTailBytes: Uint8Array | null;
+  committedPromise: Promise<string>;
+  durationSec: number;
+}
+
+/**
+ * Low-latency microphone capture in WebView2:
+ * - Reuses shared AudioContext + caches working mic deviceId for zero repeat probe lag
+ * - Streams 3-5.5s speech slices to `voice_daemon` while you speak so stop only decodes the tail
+ */
 export class MicRecorder {
   private stream: MediaStream | null = null;
   private ctx: AudioContext | null = null;
@@ -330,11 +589,31 @@ export class MicRecorder {
   private proc: ScriptProcessorNode | null = null;
   private gain: GainNode | null = null;
   private chunks: Float32Array[] = [];
+  private totalSamples = 0;
+  private committedSamples = 0;
   private sampleRate = 48000;
+  private aborted = false;
+  private chunkTimer: ReturnType<typeof setInterval> | null = null;
+  private chunkChain: Promise<string[]> = Promise.resolve([]);
+  private onPartial?: (text: string) => void;
   public deviceLabel = "";
 
   private async openMicStream(): Promise<MediaStream> {
     const md = navigator.mediaDevices;
+    if (cachedMicDeviceId) {
+      try {
+        return await md.getUserMedia({
+          audio: {
+            deviceId: { ideal: cachedMicDeviceId },
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+      } catch {
+        cachedMicDeviceId = null;
+      }
+    }
     const attempts: MediaStreamConstraints[] = [
       { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } },
       { audio: true },
@@ -368,16 +647,82 @@ export class MicRecorder {
     throw lastErr instanceof Error ? lastErr : new Error(String(lastErr ?? "Could not open any microphone"));
   }
 
-  async start(): Promise<void> {
+  private pumpLiveChunk(forceCheck = false) {
+    if (this.aborted || !this.stream) return;
+    const sr = Math.max(1, this.sampleRate);
+    const pendingSamples = this.totalSamples - this.committedSamples;
+    const pendingSec = pendingSamples / sr;
+    if (pendingSec < (forceCheck ? 0.45 : 3.2)) return;
+
+    // Split naturally during brief pauses after >=3.2s speech, or cap segment at 5.5s
+    const lastChunk = this.chunks[this.chunks.length - 1];
+    let tailRms = 1;
+    if (lastChunk && lastChunk.length > 0) {
+      let sq = 0;
+      for (let i = 0; i < lastChunk.length; i++) sq += lastChunk[i] * lastChunk[i];
+      tailRms = Math.sqrt(sq / lastChunk.length);
+    }
+    if (!forceCheck && pendingSec < 5.5 && tailRms > 0.012) return;
+
+    const endSample = this.totalSamples;
+    const slice = sliceFloatChunks(this.chunks, this.committedSamples, endSample);
+    // Avoid hallucinating on pure silence chunks
+    let sliceSq = 0;
+    let sliceLen = 0;
+    for (const s of slice) {
+      sliceLen += s.length;
+      for (let i = 0; i < s.length; i++) sliceSq += s[i] * s[i];
+    }
+    this.committedSamples = endSample;
+    if (sliceLen === 0 || Math.sqrt(sliceSq / sliceLen) < 0.002) return;
+
+    const wav = encodeWav16k(slice, sr);
+    this.chunkChain = this.chunkChain.then(async (parts) => {
+      try {
+        const fastPort = await isFastDaemonReady();
+        if (!fastPort) return parts;
+        const txt = await transcribeWavBytes(wav);
+        if (!txt) return parts;
+        const next = [...parts, txt];
+        if (!this.aborted) this.onPartial?.(next.join(" "));
+        return next;
+      } catch {
+        return parts;
+      }
+    });
+  }
+
+  async start(opts?: { onPartial?: (text: string) => void }): Promise<void> {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error("Microphone capture is unavailable in this environment.");
     }
+    this.aborted = false;
     this.chunks = [];
+    this.totalSamples = 0;
+    this.committedSamples = 0;
+    this.chunkChain = Promise.resolve([]);
     this.deviceLabel = "";
-    this.stream = await this.openMicStream();
+    this.onPartial = opts?.onPartial;
+
     prewarmVoice();
-    this.deviceLabel = this.stream.getAudioTracks()[0]?.label ?? "";
-    this.ctx = new AudioContext();
+    const stream = await this.openMicStream();
+    if (this.aborted) {
+      for (const tr of stream.getTracks()) tr.stop();
+      throw new Error("Recording cancelled");
+    }
+    this.stream = stream;
+    const track = stream.getAudioTracks()[0];
+    this.deviceLabel = track?.label ?? "";
+    const devId = track?.getSettings?.().deviceId;
+    if (devId) cachedMicDeviceId = devId;
+
+    if (!sharedMicCtx || sharedMicCtx.state === "closed") {
+      sharedMicCtx = new AudioContext();
+    }
+    if (sharedMicCtx.state === "suspended") {
+      await sharedMicCtx.resume().catch(() => {});
+    }
+    this.ctx = sharedMicCtx;
     this.sampleRate = this.ctx.sampleRate;
     this.src = this.ctx.createMediaStreamSource(this.stream);
     const inCh = Math.max(1, Math.min(2, this.src.channelCount || 1));
@@ -386,32 +731,41 @@ export class MicRecorder {
     this.gain.gain.value = 0;
     this.proc.onaudioprocess = (e) => {
       const nCh = e.inputBuffer.numberOfChannels;
+      let frame: Float32Array;
       if (nCh <= 1) {
-        this.chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
-        return;
+        frame = new Float32Array(e.inputBuffer.getChannelData(0));
+      } else {
+        const len = e.inputBuffer.length;
+        frame = new Float32Array(len);
+        for (let c = 0; c < nCh; c++) {
+          const data = e.inputBuffer.getChannelData(c);
+          for (let i = 0; i < len; i++) frame[i] += data[i] / nCh;
+        }
       }
-      const len = e.inputBuffer.length;
-      const mono = new Float32Array(len);
-      for (let c = 0; c < nCh; c++) {
-        const data = e.inputBuffer.getChannelData(c);
-        for (let i = 0; i < len; i++) mono[i] += data[i] / nCh;
-      }
-      this.chunks.push(mono);
+      this.chunks.push(frame);
+      this.totalSamples += frame.length;
     };
     this.src.connect(this.proc);
     this.proc.connect(this.gain);
     this.gain.connect(this.ctx.destination);
+
+    const vcfg = await getVoiceConfig();
+    if (vcfg.fast_daemon && vcfg.stream_stt) {
+      this.chunkTimer = setInterval(() => this.pumpLiveChunk(false), 300);
+    }
   }
 
-  async stop(): Promise<{ wavBytes: Uint8Array; durationSec: number }> {
+  async stop(): Promise<MicStopResult> {
     const chunks = this.chunks;
     const sr = this.sampleRate;
+    const total = this.totalSamples;
+    const committed = this.committedSamples;
+    const chain = this.chunkChain;
     this.cleanup();
-    if (!chunks.length) throw new Error("No microphone audio captured.");
-    let total = 0;
+    if (!chunks.length || total === 0) throw new Error("No microphone audio captured.");
+
     let sumSq = 0;
     for (const c of chunks) {
-      total += c.length;
       for (let i = 0; i < c.length; i++) sumSq += c[i] * c[i];
     }
     const durSec = total / Math.max(1, sr);
@@ -419,20 +773,45 @@ export class MicRecorder {
     if (durSec < 0.25 || rms < 0.0015) {
       throw new Error("No speech detected — speak closer or hold the mic a bit longer.");
     }
-    return { wavBytes: encodeWav16k(chunks, sr), durationSec: Math.round(durSec * 10) / 10 };
+
+    const wavBytes = encodeWav16k(chunks, sr);
+    let wavTailBytes: Uint8Array | null = wavBytes;
+    if (committed > 0) {
+      const tailSlice = sliceFloatChunks(chunks, committed, total);
+      let tailLen = 0;
+      let tailSq = 0;
+      for (const t of tailSlice) {
+        tailLen += t.length;
+        for (let i = 0; i < t.length; i++) tailSq += t[i] * t[i];
+      }
+      if (tailLen / Math.max(1, sr) < 0.15 || (tailLen > 0 && Math.sqrt(tailSq / tailLen) < 0.0015)) {
+        wavTailBytes = null;
+      } else {
+        wavTailBytes = encodeWav16k(tailSlice, sr);
+      }
+    }
+
+    const committedPromise = chain.then((parts) => parts.join(" ").trim());
+    return { wavBytes, wavTailBytes, committedPromise, durationSec: Math.round(durSec * 10) / 10 };
   }
 
   cancel(): void {
+    this.aborted = true;
     this.chunks = [];
+    this.totalSamples = 0;
+    this.committedSamples = 0;
     this.cleanup();
   }
 
   private cleanup(): void {
+    if (this.chunkTimer) {
+      clearInterval(this.chunkTimer);
+      this.chunkTimer = null;
+    }
     try {
       this.proc?.disconnect();
       this.src?.disconnect();
       this.gain?.disconnect();
-      this.ctx?.close().catch(() => {});
     } catch {
       /* ignore */
     }
@@ -457,8 +836,41 @@ export async function saveTempWav(wavBytes: Uint8Array): Promise<string> {
   return (await invoke("write_temp_wav", { bytes: Array.from(wavBytes) })) as string;
 }
 
+/** Fast in-memory WAV transcription via slim voice daemon (returns null if fast daemon unavailable). */
+export async function transcribeWavBytes(wavBytes: Uint8Array): Promise<string | null> {
+  const fastPort = await isFastDaemonReady();
+  if (!fastPort) return null;
+  const r = await localPost(
+    fastPort,
+    "/transcribe",
+    { wav_b64: bytesToBase64(wavBytes), language: "en", beam_size: 1 },
+    60_000,
+  ).catch(() => null);
+  if (r?.ok && r.body) {
+    const j = JSON.parse(r.body) as { text?: string };
+    return (j.text ?? "").trim();
+  }
+  cachedFastUp = { ok: false, at: Date.now() };
+  return null;
+}
+
 export async function transcribePath(audioPath: string): Promise<string> {
   if (!isTauri()) throw new Error("Voice input requires the Jarvis desktop app.");
+  const fastPort = await isFastDaemonReady();
+  if (fastPort) {
+    const fr = await localPost(
+      fastPort,
+      "/transcribe",
+      { audio_path: audioPath, language: "en", beam_size: 1 },
+      60_000,
+    ).catch(() => null);
+    if (fr?.ok && fr.body) {
+      const j = JSON.parse(fr.body) as { text?: string };
+      return (j.text ?? "").trim();
+    }
+    cachedFastUp = { ok: false, at: Date.now() };
+  }
+
   let lastErr = "Audio engine could not transcribe on CPU right now.";
   for (const model_id of ["studio/faster-whisper-small", "studio/qwen3-asr-0.6b-int8"]) {
     const r = await corePost(
@@ -473,7 +885,7 @@ export async function transcribePath(audioPath: string): Promise<string> {
         word_timestamps: false,
         export_formats: [],
       },
-      45_000,
+      120_000,
     );
     if (r.ok && r.body) {
       const j = JSON.parse(r.body) as { text?: string };

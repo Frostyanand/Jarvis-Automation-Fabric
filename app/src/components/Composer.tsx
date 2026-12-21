@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { MicRecorder, stopPlayback } from "../lib/audio";
+import { MicRecorder, stopPlayback, type MicStopResult } from "../lib/audio";
 import { prefetchMemory } from "../lib/runtime";
 import { useStore } from "../state/store";
 import { MicIcon, SendIcon, StopIcon } from "./icons";
@@ -11,6 +11,7 @@ export function Composer({ placeholder }: { placeholder: string }) {
   const [hint, setHint] = useState("");
   const ta = useRef<HTMLTextAreaElement>(null);
   const recRef = useRef<MicRecorder | null>(null);
+  const recStartRef = useRef<Promise<void> | null>(null);
   const hintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const busy = s.busy[s.mode];
   const queued = s.queued[s.mode];
@@ -48,6 +49,7 @@ export function Composer({ placeholder }: { placeholder: string }) {
   const cancelListening = () => {
     recRef.current?.cancel();
     recRef.current = null;
+    recStartRef.current = null;
     setListening(false);
     if (s.mode === "command" && !busy) dispatch({ t: "cmdPhase", p: "idle" });
     showHint("Recording discarded.", 2000);
@@ -58,28 +60,57 @@ export function Composer({ placeholder }: { placeholder: string }) {
       stopPlayback();
       const rec = new MicRecorder();
       recRef.current = rec;
+      // Flip UI synchronously on click so mic activation never lags 300-500 ms.
+      setListening(true);
+      if (s.mode === "command") dispatch({ t: "cmdPhase", p: "listening" });
+      showHint("Listening… click mic to send", 0);
+
+      const startP = rec
+        .start({
+          onPartial: (partial) => {
+            if (recRef.current !== rec) return;
+            const snippet = partial.length > 72 ? "…" + partial.slice(-69) : partial;
+            showHint(`Listening: "${snippet}"`, 0);
+          },
+        })
+        .then(() => {
+          if (recRef.current === rec) {
+            const dev = rec.deviceLabel ? ` (${rec.deviceLabel.slice(0, 32)})` : "";
+            setHint((prev) => (prev.startsWith('Listening: "') ? prev : `Listening${dev}… click mic to send`));
+          }
+        });
+      recStartRef.current = startP;
+
       try {
-        await rec.start();
-        setListening(true);
-        if (s.mode === "command") dispatch({ t: "cmdPhase", p: "listening" });
-        const dev = rec.deviceLabel ? ` (${rec.deviceLabel.slice(0, 36)})` : "";
-        showHint(`Listening${dev}… click mic to send`, 0);
+        await startP;
       } catch (e) {
-        recRef.current = null;
-        showHint(`Mic unavailable: ${e instanceof Error ? e.message : String(e)}`, 4500);
+        if (recRef.current === rec) {
+          recRef.current = null;
+          recStartRef.current = null;
+          setListening(false);
+          if (s.mode === "command" && !busy) dispatch({ t: "cmdPhase", p: "idle" });
+          const msg = e instanceof Error ? e.message : String(e);
+          if (msg !== "Recording cancelled") {
+            showHint(`Mic unavailable: ${msg}`, 4500);
+          }
+        }
       }
       return;
     }
 
+    const rec = recRef.current;
+    const startP = recStartRef.current;
+    recRef.current = null;
+    recStartRef.current = null;
     setListening(false);
     if (s.mode === "command" && !busy) dispatch({ t: "cmdPhase", p: "idle" });
     showHint("", 0);
+    if (!rec) return;
     try {
-      const { wavBytes, durationSec } = await recRef.current!.stop();
-      recRef.current = null;
-      await sendVoice(wavBytes, durationSec);
+      await startP?.catch(() => {});
+      const res: MicStopResult = await rec.stop();
+      await sendVoice(res);
     } catch (e) {
-      recRef.current = null;
       showHint(e instanceof Error ? e.message : String(e), 3500);
     }
   };

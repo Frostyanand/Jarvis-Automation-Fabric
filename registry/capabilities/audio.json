@@ -53,7 +53,8 @@
   {
    "id": "audio.transcribe",
    "tool": "studio_transcribe",
-   "summary": "Transcribe speech from an audio file with local ASR",
+   "summary": "Transcribe speech from an existing local audio file path (requires audio_path)",
+   "use_when": "only when the user explicitly provides an audio file path to transcribe; never for chat messages",
    "permission": "safe",
    "expose": [
     "audio_path",

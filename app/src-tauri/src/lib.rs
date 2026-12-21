@@ -477,7 +477,7 @@ fn shutdown_fabric(root: &Path) {
         }
     }
     // Fallback sweep if Core or any orphaned module port is still alive.
-    let still_up = [11440u16, 11442, 11460, 11470, 11465, 11437, 11497]
+    let still_up = [11440u16, 11442, 11460, 11461, 11470, 11465, 11437, 11497]
         .iter()
         .any(|p| connect_check(*p));
     if still_up {

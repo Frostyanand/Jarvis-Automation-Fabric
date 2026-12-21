@@ -1776,9 +1776,12 @@ namespace JarvisCore
 
                 if (!isLlmEngine)
                 {
-                    // Legacy strict admission & eviction for gpu-slot / managed-worker
+                    // Legacy admission & eviction for gpu-slot / managed-worker:
+                    // - Use Windows-commit-aware RAM headroom so standby file cache doesn't trigger false evictions
+                    // - Only evict victims from the constrained resource class (VRAM vs CPU RAM) with strictly lower priority (or external module)
+                    long effectiveCommitMb = Math.Max((long)effectiveFreeRamMb, Math.Min(Math.Max(0L, freePfMb - 512L), (long)(totalRamMb * 0.85)));
                     bool needVramEvict = gpuFound && vramEstMb > 0 && vramEstMb > Math.Max(0, effectiveFreeVramMb - 256);
-                    bool needRamEvict = minRamMb > 0 && minRamMb > Math.Max(0, effectiveFreeRamMb - 512);
+                    bool needRamEvict = minRamMb > 0 && (freeRamMb > 0 || freePfMb > 0) && minRamMb > effectiveCommitMb;
                     bool needEvict = exclusive || needVramEvict || needRamEvict;
 
                     if (needEvict && _leases.Count > 0)
@@ -1798,7 +1801,21 @@ namespace JarvisCore
                         var victims = new List<LeaseRecord>();
                         foreach (var l in _leases)
                         {
-                            if (!l.ProtectedP0 && (exclusive || l.Priority <= priority))
+                            if (l.ProtectedP0) continue;
+                            if (exclusive)
+                            {
+                                victims.Add(l);
+                                continue;
+                            }
+                            bool victimHoldsVram = l.VramEstMb > 0 || l.ActualVramMb > 0 || string.Equals(l.Engine, "gpu-slot", StringComparison.OrdinalIgnoreCase);
+                            bool victimHoldsSigRam = l.ActualRamMb >= 256 || (l.RamEstMb >= 512 && !victimHoldsVram);
+                            bool matchesConstrainedResource =
+                                (needVramEvict && victimHoldsVram) ||
+                                (needRamEvict && victimHoldsSigRam);
+                            if (!matchesConstrainedResource) continue;
+                            bool canPreempt = l.Priority < priority ||
+                                (l.Priority == priority && !string.Equals(l.Module, module, StringComparison.OrdinalIgnoreCase));
+                            if (canPreempt)
                             {
                                 victims.Add(l);
                             }
@@ -1856,9 +1873,11 @@ namespace JarvisCore
                             hw = RefreshHardware();
                             freeRamMb = JsonUtil.GetInt(hw, "free_ram_mb", freeRamMb);
                             freeVramMb = JsonUtil.GetInt(hw, "free_vram_mb", freeVramMb);
+                            freePfMb = (long)JsonUtil.GetDouble(hw, "free_pagefile_mb", freePfMb);
                             ComputeCommittedBudgetsLocked(out commVram, out unallocVram, out commRam, out unallocRam);
                             effectiveFreeVramMb = Math.Max(0, freeVramMb - unallocVram);
                             effectiveFreeRamMb = Math.Max(0, freeRamMb - unallocRam);
+                            effectiveCommitMb = Math.Max((long)effectiveFreeRamMb, Math.Min(Math.Max(0L, freePfMb - 512L), (long)(totalRamMb * 0.85)));
                         }
                     }
 
@@ -1870,12 +1889,12 @@ namespace JarvisCore
                             string.Format("Insufficient free/uncommitted GPU VRAM for '{0}': requires {1} MB, effective available {2} MB.", module, vramEstMb, effectiveFreeVramMb)
                         );
                     }
-                    if (minRamMb > 0 && freeRamMb > 0 && minRamMb > effectiveFreeRamMb)
+                    if (minRamMb > 0 && (freeRamMb > 0 || freePfMb > 0) && minRamMb > effectiveCommitMb)
                     {
                         throw new LeaseConflictException(
                             409,
                             "insufficient_ram",
-                            string.Format("Insufficient free system RAM for '{0}': requires {1} MB, effective available {2} MB.", module, minRamMb, effectiveFreeRamMb)
+                            string.Format("Insufficient free system RAM/commit for '{0}': requires {1} MB, effective available {2} MB.", module, minRamMb, effectiveCommitMb)
                         );
                     }
                     executionMode = vramEstMb > 0 ? "gpu" : "cpu_ram";
@@ -3241,7 +3260,7 @@ namespace JarvisCore
 
             lock (svc.StartLock)
             {
-                if (CheckServiceHealth(svc, 900))
+                if (CheckServiceHealth(svc, 2200))
                 {
                     svc.Status = "running";
                     if (svc.StartedUtc == DateTime.MinValue) svc.StartedUtc = DateTime.UtcNow;
